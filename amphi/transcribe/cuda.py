@@ -121,6 +121,28 @@ def supported_compute_types(device: str = "cuda") -> list[str]:
         return []
 
 
+def gpu_usage(index: int = 0) -> tuple[int, int, int] | None:
+    """(utilisation GPU en %, VRAM utilisée en Mo, VRAM totale en Mo) via nvidia-smi, ou None.
+
+    Le Gestionnaire des tâches n'affiche pas le calcul CUDA (le pilote ne l'expose pas à
+    Windows) : nvidia-smi est la seule mesure fiable. Appel bloquant (~100 ms) : à faire
+    hors du thread de l'interface."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", f"--id={index}",
+             "--query-gpu=utilization.gpu,memory.used,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=0x08000000 if sys.platform == "win32" else 0,  # CREATE_NO_WINDOW
+        )
+        if out.returncode != 0:
+            return None
+        util, used, total = (int(float(p.strip())) for p in out.stdout.strip().split(",")[:3])
+        return util, used, total
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def gpu_info(index: int = 0) -> GpuInfo | None:
     """Nom / VRAM / pilote via nvidia-smi (meilleur effort, None si absent)."""
     try:

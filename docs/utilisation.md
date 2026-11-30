@@ -41,11 +41,17 @@ Chaque enregistrement validé passe par les étapes affichées dans la tuile de 
 `en attente` → `transcription hh:mm:ss / hh:mm:ss` → `transcript prêt` → `résumé…` →
 `index des thèmes…` → `terminé`. Détail dans [transcription.md](transcription.md).
 
+Pendant une transcription, l'en-tête de la tuile affiche la charge du GPU, par exemple
+`GPU 74 % · 1,3/4,0 Go` (utilisation et VRAM, mesurées avec `nvidia-smi` toutes les 2 s ; rien
+n'est interrogé hors transcription). Le Gestionnaire des tâches Windows ne montre pas le calcul
+CUDA : le pilote ne l'expose pas.
+
 Actions disponibles selon l'état :
 
 | Bouton | Quand |
 |---|---|
 | ⏸ Pause / ▶ Reprendre | en attente ou en cours de transcription / en pause |
+| Retranscrire | cours terminé : relit l'archive audio, remplace transcript, résumé et index (voir [transcription.md](transcription.md)) |
 | ⚡ Transcrire maintenant (batterie) | file en pause parce que le laptop est sur batterie (dérogation ponctuelle) |
 | Réessayer / Retirer | échec de transcription |
 | Relancer le résumé | résumé en échec (saturation Gemini, quota…) |

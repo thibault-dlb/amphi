@@ -20,6 +20,8 @@ from .. import power
 from ..library.store import Recording, Store
 from ..models import RecordingMeta, Status
 from ..paths import FORCE_BATTERY_FLAG
+from ..transcribe import cuda
+from .async_task import run_async
 from .theme import COLORS
 
 
@@ -183,6 +185,11 @@ class QueuePane(QFrame):
         self.store = store
         self._items: dict[int, QueueItem] = {}
         self._last_sig: tuple = ()
+        # indicateur de charge GPU (nvidia-smi, uniquement pendant une transcription)
+        self._gpu_busy = False      # une mesure est en cours (pas de chevauchement)
+        self._gpu_last = 0.0        # horodatage (monotonic) de la dernière mesure lancée
+        self._gpu_fails = 0         # échecs consécutifs ; 3 -> on arrête d'interroger
+        self._gpu_task = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -193,6 +200,15 @@ class QueuePane(QFrame):
         header.setObjectName("PaneHeader")
         head.addWidget(header)
         head.addStretch(1)
+        self._gpu = QLabel("")
+        self._gpu.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
+        self._gpu.setToolTip(
+            "Charge du GPU NVIDIA pendant la transcription (nvidia-smi). Le Gestionnaire des "
+            "tâches Windows n'affiche pas le calcul CUDA."
+        )
+        self._gpu.setVisible(False)
+        head.addWidget(self._gpu)
+        head.addSpacing(10)
         self._power = QLabel("—")
         self._power.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
         head.addWidget(self._power)
@@ -234,6 +250,7 @@ class QueuePane(QFrame):
         rows = self.store.all(limit=40)
         actionable = any(r.status in Status.ACTIONABLE for r in rows)
         self._update_power(actionable)
+        self._update_gpu(any(r.status == Status.TRANSCRIBING for r in rows))
 
         sig = _structural_sig(rows)
         if sig != self._last_sig:
@@ -246,6 +263,38 @@ class QueuePane(QFrame):
                     item.update_from(rec)
         if actionable and (power.on_ac_power() or FORCE_BATTERY_FLAG.exists()):
             self.work_available.emit()
+
+    def _update_gpu(self, transcribing: bool) -> None:
+        """Affiche « GPU 78 % · 1,3/4,0 Go » pendant une transcription.
+
+        nvidia-smi n'est interrogé que dans ce cas (inutile de réveiller le GPU d'un
+        portable au repos), toutes les 2 s au plus et hors du thread UI."""
+        if not transcribing or self._gpu_fails >= 3:
+            self._gpu.setVisible(False)
+            return
+        now = time.monotonic()
+        if self._gpu_busy or now - self._gpu_last < 2.0:
+            return
+        self._gpu_busy, self._gpu_last = True, now
+
+        def _done(usage) -> None:
+            self._gpu_busy = False
+            if usage is None:
+                self._gpu_fails += 1
+                self._gpu.setVisible(False)
+                return
+            self._gpu_fails = 0
+            util, used, total = usage
+            colour = COLORS["accent"] if util >= 20 else COLORS["dim"]
+            self._gpu.setText(f"GPU {util} % · {used / 1024:.1f}/{total / 1024:.1f} Go".replace(".", ","))
+            self._gpu.setStyleSheet(f"color:{colour};font-size:11px;")
+            self._gpu.setVisible(True)
+
+        def _failed(_msg: str) -> None:
+            self._gpu_busy = False
+            self._gpu_fails += 1
+
+        self._gpu_task = run_async(cuda.gpu_usage, _done, _failed, self)
 
     def _update_power(self, actionable: bool = False) -> None:
         on_ac = power.on_ac_power()
