@@ -27,6 +27,16 @@ Premier réflexe : les journaux dans `logs\` — `amphi.log` (interface, synchro
 | Termes techniques mal transcrits | ajouter `vocabulaire.txt` ou un prompt de matière (voir [transcription.md](transcription.md)) |
 | Trop lent | garder `large-v3-turbo`, baisser `beam_size`, relancer le benchmark |
 
+## Deux PC (OneDrive)
+
+| Symptôme | Cause probable / solution |
+|---|---|
+| L'autre PC ne prend pas mon cours | il doit être allumé avec Amphi lancé, même niveau dans les Réglages ; attendre la synchro OneDrive et 2 min ; vérifier que `audio.flac` et `meta.json` sont bien dans le dossier du cours |
+| « pris par <PC> » qui ne bouge plus | l'autre PC est en veille : son verrou est ignoré au bout de 10 min sans signe de vie |
+| Un cours transcrit deux fois | normal si les PC étaient hors ligne : le premier fini est gardé, l'autre jeu de fichiers est supprimé |
+| Fichiers `transcript-<PC>.md` dans un cours | copies de conflit OneDrive : Amphi les résout au passage suivant (attendre 1 min, 1 h si le PC gagnant est éteint) |
+| Dossier `.amphi` dans un cours | verrous du relais : sans danger, retirés par Amphi |
+
 ## Résumé et index
 
 | Symptôme | Cause probable / solution |

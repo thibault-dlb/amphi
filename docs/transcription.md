@@ -98,7 +98,37 @@ Deux leviers, par matière :
 
 Les termes utilisés sont recopiés dans `meta.json` (`engine.hotwords`).
 
+## Deux PC via OneDrive
+
+Un cours enregistré sur un PC peut être transcrit par l'autre (`amphi/library/relay.py`). Le
+dossier du cours dans OneDrive sert de boîte aux lettres.
+
+| Fichier du cours | Rôle |
+|---|---|
+| `audio.flac` | déposé à la fin de l'enregistrement (jamais sous le nom final tant qu'il est incomplet) |
+| `meta.json` | `etat` (`a_transcrire` → `transcrit`), `deposited_by`, `audio_bytes`, `finished_by`, `finished_at` |
+| `.amphi\verrou-<PC>.json` | verrou du PC qui transcrit (un fichier par PC, rafraîchi toutes les 2 min) |
+
+Règles :
+
+- Le PC qui enregistre transcrit **aussitôt** et pose son verrou.
+- L'autre PC cherche toutes les minutes (niveau des Réglages) les dossiers avec un audio complet,
+  sans `transcript.md`, sans verrou vivant, déposés depuis plus de 2 min. Il les transcrit
+  **depuis le début**. Un dossier sans `meta.json` est pris aussi (matière et niveau = dossiers
+  parents, date et titre = nom du dossier, langue = celle du dernier cours de la matière).
+- Le verrou est **rendu** sur pause manuelle, pause batterie et fermeture d'Amphi ; gardé pendant
+  une capture. Sans signe de vie depuis 10 min (veille, plantage) il est ignoré.
+- Reprendre un cours que l'autre PC transcrit est permis : **le premier fini gagne**, l'autre
+  voit le transcript arriver, s'arrête et jette son travail.
+- Hors ligne, les deux PC peuvent finir : OneDrive crée des copies de conflit
+  (`transcript-<PC>.md`, `meta-<PC>.json`, `resume-<PC>.md`). Amphi garde le jeu du premier fini
+  (`finished_at`) et supprime l'autre. Le gagnant tranche ; au bout d'1 h, n'importe quel PC.
+- Résumé et index Gemini : faits par le PC qui a transcrit. Les copies de conflit de l'index
+  (`INDEX-<PC>.md`, `index_themes-<PC>.json`) sont supprimées.
+- Une retranscription demandée à la main ne tient pas compte de ces règles.
+
 ## Audio archivé
 
-`keep_audio_format` : `flac` (défaut, sans perte), `wav`, `opus` (24 kb/s) ou `none`. Si
-l'encodage échoue (ffmpeg absent), Amphi garde le WAV.
+`keep_audio_format` : `flac` (défaut, sans perte), `wav` ou `opus` (24 kb/s). Si l'encodage
+échoue (ffmpeg absent), Amphi garde le WAV. `none` est traité comme `flac` : l'autre PC a besoin
+de l'audio pour transcrire.

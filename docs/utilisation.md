@@ -30,8 +30,15 @@ l'icône de la zone de notification → **Quitter**.
      (`> ⭐ [hh:mm:ss] — marqueur « important »`) et dans une section récapitulative.
    - L'indicateur de niveau signale une source muette depuis 12 s (60 s pour le son de l'ordi seul), et les pertes
      d'audio (dépassements de buffer).
-3. Bouton rouge à nouveau : **arrêter**. Un dialogue demande **matière**, **titre**, **date**
-   et **langue** (fr / en), puis l'enregistrement part dans la file d'attente.
+   - **Matière**, **titre** et **langue** du cours se renseignent à tout moment, avant ou pendant
+     la capture (champs sous la source). Ils sont écrits dans `recording.json` : retrouvés après
+     un plantage ou une reprise. Choisir une matière propose la langue de son dernier cours.
+3. Bouton rouge à nouveau : **arrêter**.
+   - **Matière renseignée** : classement automatique. Un bandeau annonce « Classé dans … » et
+     l'enregistrement part en transcription au bout de 10 s ; **Classer maintenant** l'envoie tout
+     de suite, **Modifier…** ouvre la fenêtre de classement. Titre vide : « Cours AAAA-MM-JJ ».
+   - **Matière non renseignée** : un dialogue demande **matière**, **titre**, **date** et
+     **langue** (fr / en), pré-rempli avec ce qui a été saisi.
 
 Le dossier final est
 `<dossier des cours>\<Niveau>\<Matière>\Enregistrements\<AAAA-MM-JJ>_<titre>\`.
@@ -63,6 +70,19 @@ La capture est écrite en continu dans `.staging\<id>\capture.wav`, avec un fich
 l'enregistrement non classé et propose **Classer maintenant**, **Garder pour plus tard** ou
 **Supprimer** ; un enregistrement suspendu peut aussi être **repris**. Le WAV est réparé par
 ffmpeg si besoin.
+
+## Deux ordinateurs
+
+Si deux PC partagent le même dossier OneDrive des cours, ils se partagent la transcription
+(détail dans [transcription.md](transcription.md#deux-pc-via-onedrive)) :
+
+- à la fin d'un enregistrement, l'audio est déposé tout de suite dans le dossier du cours
+  (`audio.flac` + `meta.json`) et ce PC transcrit aussitôt ;
+- l'autre PC, s'il est allumé avec Amphi lancé, repère un cours déposé que personne ne transcrit
+  (au bout de 2 min environ) et le prend en charge ; la file affiche alors « pris par <PC> » ;
+- le premier PC à finir gagne : l'autre abandonne son travail (« terminé par <PC> »).
+
+Mêmes réglages sur les deux PC (dossier des cours, niveau, clé Gemini), et la même version d'Amphi.
 
 ## La file d'attente
 
