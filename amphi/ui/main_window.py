@@ -102,7 +102,7 @@ class MainWindow(QMainWindow):
         self._housekeeping.start()
         # relais OneDrive : dépôt des enregistrements, prise en charge des cours de l'autre PC
         self._relay_timer = QTimer(self)
-        self._relay_timer.setInterval(60_000)
+        self._relay_timer.setInterval(30_000)
         self._relay_timer.timeout.connect(self._relay_tick)
         self._relay_timer.start()
         QTimer.singleShot(3000, self._relay_tick)

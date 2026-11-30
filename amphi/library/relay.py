@@ -6,7 +6,7 @@ boîte aux lettres, synchronisée par OneDrive :
 - **dépôt** : dès la fin de l'enregistrement, l'audio (`audio.flac`) et un `meta.json`
   (`etat = a_transcrire`) y sont déposés. Le PC qui a enregistré transcrit aussitôt ;
 - **verrou** : le PC qui transcrit pose `.amphi\\verrou-<PC>.json` et le rafraîchit toutes les
-  2 min. Un verrou par PC, jamais partagé : OneDrive ne peut donc pas créer de conflit dessus.
+  30 s. Un verrou par PC, jamais partagé : OneDrive ne peut donc pas créer de conflit dessus.
   Il est rendu sur pause, batterie et fermeture d'Amphi ; sans signe de vie depuis 10 min
   (veille, crash), il est ignoré ;
 - **prise en charge** : l'autre PC repère les cours avec audio mais sans `transcript.md` ni verrou
@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 
 HIDDEN_DIR = ".amphi"
 LOCK_STALE_S = 600.0     # verrou sans battement depuis 10 min : abandonné
-HEARTBEAT_S = 120.0      # fréquence de rafraîchissement du verrou
+HEARTBEAT_S = 30.0       # fréquence de rafraîchissement du verrou
 SETTLE_S = 120.0         # délai laissé au déposant pour poser son verrou avant qu'un autre prenne
 CONFLICT_GRACE_S = 3600.0  # au-delà, n'importe quel PC peut trancher un conflit
 AUDIO_NAMES = ("audio.flac", "audio.wav", "audio.opus", "audio.ogg", "audio.m4a")
@@ -193,7 +193,7 @@ def heartbeat_all() -> None:
             heartbeat(Path(t))
 
 
-def start_heartbeat_thread(period_s: float = 60.0) -> threading.Event:
+def start_heartbeat_thread(period_s: float = 10.0) -> threading.Event:
     """Rafraîchit en tâche de fond les verrous tenus par ce processus.
 
     Sans lui, le verrou n'est rafraîchi qu'à chaque segment transcrit : un premier chargement du
@@ -616,7 +616,7 @@ _WAITING = (Status.QUEUED, Status.PAUSED_NO_AC, Status.PAUSED_USER)
 
 
 def sync_tick(store, cfg) -> bool:
-    """Un passage du relais (toutes les minutes, hors thread UI, avec sa propre connexion).
+    """Un passage du relais (toutes les 30 s, hors thread UI, avec sa propre connexion).
 
     1. dépose sur OneDrive les enregistrements locaux qui n'y sont pas encore ;
     2. prend en charge les cours déposés par l'autre PC ;
