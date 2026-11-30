@@ -24,6 +24,7 @@ import psutil
 
 from ..audio import encode
 from ..config import Config
+from ..library.retranscribe import RETRANSCRIBE_MARK
 from ..library.store import Recording, Store
 from ..logging_setup import setup
 from ..models import RecordingMeta, Status
@@ -38,6 +39,22 @@ log = logging.getLogger(__name__)
 
 IDLE_EXIT_S = 180.0
 BATTERY_POLL_S = 20.0
+
+# Retranscription (library/retranscribe.py) : le dossier de travail contient RETRANSCRIBE_MARK,
+# {"audio": "<archive audio du cours>"}. Le worker lit alors cet audio au lieu de capture.wav,
+# ne ré-archive pas l'audio (l'original n'est jamais réécrit) et remplace transcript.md,
+# resume.md et l'entrée de l'index.
+
+
+def _retranscribe_source(work: Path | None) -> Path | None:
+    """Audio d'archive à retranscrire si `work` est un dossier de retranscription, sinon None."""
+    if work is None:
+        return None
+    try:
+        data = json.loads((work / RETRANSCRIBE_MARK).read_text(encoding="utf-8"))
+        return Path(data["audio"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 # --------------------------------------------------------------------------- #
@@ -171,9 +188,9 @@ def _transcribe(
     tick: Callable[[], None] | None = None,
 ) -> None:
     store.set_status(job.id, Status.TRANSCRIBING)
-    capture = work / "capture.wav"
+    capture = _retranscribe_source(work) or work / "capture.wav"
     if not capture.exists():
-        raise FileNotFoundError(f"capture.wav introuvable dans {work}")
+        raise FileNotFoundError(f"audio introuvable : {capture}")
 
     jsonl = work / "segments.jsonl"
     done = _read_jsonl(jsonl)
@@ -265,15 +282,25 @@ def _transcribe(
 
 def _finalize(job: Recording, cfg: Config, store: Store, work: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    audio_path = encode.archive_audio(work / "capture.wav", target, cfg.keep_audio_format)
+    source = _retranscribe_source(work)  # None = enregistrement normal
+    if source is None:
+        audio_path = encode.archive_audio(work / "capture.wav", target, cfg.keep_audio_format)
+    else:
+        audio_path = source  # retranscription : l'archive audio n'est jamais réécrite
 
     transcript_target = target / "transcript.md"
     shutil.copy2(work / "transcript.md", transcript_target)
+    if source is not None:
+        # l'ancien résumé décrit l'ancien transcript : il est remplacé (Gemini le refait,
+        # puis l'index — merge_course écarte les anciens passages de ce cours)
+        (target / "resume.md").unlink(missing_ok=True)
 
     from .. import __version__
 
     meta = job.meta()
-    meta.duree_s = job.duree_s or encode.probe_duration(work / "capture.wav") or meta.duree_s
+    meta.duree_s = (
+        job.duree_s or encode.probe_duration(source or work / "capture.wav") or meta.duree_s
+    )
     meta.app_version = __version__
     payload = asdict(meta)
     job_hotwords = cfg.matiere_vocabulaire(job.matiere, job.niveau)
@@ -288,6 +315,8 @@ def _finalize(job: Recording, cfg: Config, store: Store, work: Path, target: Pat
         "condition_on_previous_text": not bool(job_hotwords),
     }
     payload["finalized_at"] = time.time()
+    if source is not None:
+        payload["retranscribed_at"] = payload["finalized_at"]
     (target / "meta.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -439,7 +468,8 @@ def _process(
             raise TranscriptionInterrupted  # pause demandée pile avant le démarrage
         _transcribe(job, cfg, store, engine, work, tick)
 
-    if not (target / "transcript.md").exists():
+    # retranscription : on livre toujours, même si un ancien transcript est déjà dans la cible
+    if _retranscribe_source(work) is not None or not (target / "transcript.md").exists():
         if not work:
             raise FileNotFoundError("staging nettoyé mais transcript absent de la cible")
         _finalize(job, cfg, store, work, target)  # pose le statut TRANSCRIBED
