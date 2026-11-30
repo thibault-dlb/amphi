@@ -462,12 +462,16 @@ class MainWindow(QMainWindow):
 
     def _on_silence_alert(self, silent: bool) -> None:
         if silent:
-            self.setWindowTitle("Amphi  ⚠  micro muet ?")
+            rec = self.recorder_pane.recorder
+            mic = rec.spec.has_mic
+            self.setWindowTitle("Amphi  ⚠  micro muet ?" if mic else "Amphi  ⚠  aucun son ?")
             self._tray.setToolTip("Amphi — ⚠ aucun son détecté")
             self._tray.showMessage(
                 "Amphi — aucun son détecté",
-                "Le micro ne capte rien depuis 12 s. Vérifie qu'il n'est pas coupé "
-                "(touche micro du clavier / paramètres son Windows).",
+                f"Rien n'est capté depuis {rec.silence_seconds:.0f} s. "
+                + ("Vérifie que le micro n'est pas coupé "
+                   "(touche micro du clavier / paramètres son Windows)." if mic
+                   else "Vérifie que l'appli choisie joue bien du son."),
                 QSystemTrayIcon.MessageIcon.Warning,
                 8000,
             )
@@ -703,7 +707,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_settings_applied(self) -> None:
-        self.recorder_pane._refresh_mic_label()
+        self.recorder_pane.refresh_source_label()
         self.recorder_pane.recorder.set_gain_db(self.cfg.mic_gain_db)  # live, même en cours
         self._act_ontop.setChecked(self.cfg.always_on_top)
         self._apply_always_on_top()

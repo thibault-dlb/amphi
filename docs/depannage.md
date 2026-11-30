@@ -9,6 +9,10 @@ Premier réflexe : les journaux dans `logs\` — `amphi.log` (interface, synchro
 |---|---|
 | Alerte « plus aucun signal micro » | micro coupé (touche muet, Réglages Windows) ou mauvais périphérique : Réglages → Micro & moteur |
 | Son trop faible | augmenter `mic_gain_db` ; `normalize_speech` aide aussi la transcription |
+| Son de l'ordi : on entend tous les onglets | normal : Windows capte par appli ; isoler la vidéo dans un autre navigateur |
+| Son de l'ordi : l'appli cochée reste muette | elle joue son son depuis un autre processus : dans **Choisir…**, cocher la ligne 🔊 correspondante (ex. `AMPLibraryAgent`), ou « tout le son » |
+| Boutons « Ordi » / « Les deux » grisés | Windows trop ancien (build 20348+ requis) ou `comtypes` absent : relancer `install.ps1` |
+| « Ce micro ne sait pas enregistrer à 48000 Hz » | en mode mixte, choisir un micro « Windows WASAPI » dans Réglages → Micro & moteur |
 | Compteur de pertes audio qui monte | CPU saturé : désactiver `transcribe_while_recording` pendant les cours |
 | Amphi a planté pendant un cours | relancer : l'enregistrement est retrouvé dans `.staging\` et proposé au classement |
 

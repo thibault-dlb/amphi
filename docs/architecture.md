@@ -14,7 +14,11 @@ amphi/
   power.py          secteur / batterie, blocage de la veille (ctypes)
   logging_setup.py  journaux par processus, rotation
   audio/
-    recorder.py     capture PortAudio : pause sans coupure, marqueurs, sidecar anti-crash
+    recorder.py     capture (micro / son de l'ordi / les deux) : pause sans coupure,
+                    marqueurs, sidecar anti-crash
+    mixer.py        tampons anti-gigue + thread qui mélange les sources à 48 kHz
+    winloopback.py  son d'un arbre de processus (WASAPI process loopback, comtypes)
+    windows.py      fenêtres / applis captables, applis qui jouent du son
     devices.py      liste et choix du micro
     winmic.py       état muet / niveau du micro Windows (COM)
     encode.py       ffmpeg : FLAC/Opus, réparation WAV, découpe, normalisation
@@ -85,7 +89,13 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
 ## Parcours d'un enregistrement
 
 1. `Recorder` écrit `.staging\rec_<…>\capture.wav` depuis un thread dédié (jamais dans le
-   callback audio) et réécrit `recording.json` toutes les 2 s.
+   callback audio) et réécrit `recording.json` toutes les 2 s (avec les sources, clé `capture`,
+   pour reprendre à l'identique).
+   - Micro seul : le callback PortAudio alimente directement le writer.
+   - Son de l'ordi : une `ProcessLoopbackSource` par appli (mode INCLUDE de son arbre de
+     processus) ou une seule en mode EXCLUDE du processus d'Amphi pour « tout le son ». Chaque
+     source et le micro remplissent un `FrameBuffer` ; le `Mixer` les somme toutes les 20 ms sur
+     l'horloge système (silence si une source ne livre rien, rognage si elle dérive).
 2. À la validation, une ligne `queued` est ajoutée dans `amphi.db` ; l'UI lance le worker.
 3. Le worker transcrit (`segments.jsonl` après chaque segment), écrit `transcript.md`, puis
    **livre** : audio archivé, `transcript.md` et `meta.json` dans le dossier de la matière
@@ -101,7 +111,8 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
 | `faster-whisper`, `av` (<17) | transcription ; PyAV 17+ casse faster-whisper 1.2.1 |
 | `PySide6` | interface |
 | `sounddevice`, `soundfile`, `numpy` | capture, écriture WAV, niveaux |
-| `psutil` | priorité du worker, verrou, benchmark |
+| `psutil` | priorité du worker, verrou, benchmark, processus racine des applis captées |
+| `comtypes` | capture du son de l'ordi (WASAPI process loopback, sessions audio) |
 | `google-genai` | Gemini (facultatif à l'usage) |
 | `httpx` | API Moodle |
 | `caldav`, `icalendar` | agenda iCloud |

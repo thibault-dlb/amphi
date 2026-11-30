@@ -151,7 +151,8 @@ class SettingsDialog(QDialog):
         ghint = QLabel(
             "Le micro intégré est peu sensible pour un prof à distance. Le gain amplifie "
             "le signal capté (le VU-mètre montre le résultat ; +6 à +12 dB en amphi). "
-            "La normalisation remonte la parole juste pour Whisper, sans toucher l'audio archivé."
+            "La normalisation remonte la parole juste pour Whisper, sans toucher l'audio archivé. "
+            "Le gain ne s'applique pas au son de l'ordi (choisi sous le VU-mètre)."
         )
         ghint.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
         ghint.setWordWrap(True)

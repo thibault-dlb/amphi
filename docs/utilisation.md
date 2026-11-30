@@ -28,13 +28,33 @@ l'icône de la zone de notification → **Quitter**.
      la reprise ; les pauses ne figurent pas dans l'enregistrement.
    - **＋** ou `Ctrl+M` : **marqueur « important »**. Il apparaît dans le transcript
      (`> ⭐ [hh:mm:ss] — marqueur « important »`) et dans une section récapitulative.
-   - L'indicateur de niveau signale un micro muet ou silencieux depuis 12 s, et les pertes
+   - L'indicateur de niveau signale une source muette depuis 12 s (60 s pour le son de l'ordi seul), et les pertes
      d'audio (dépassements de buffer).
 3. Bouton rouge à nouveau : **arrêter**. Un dialogue demande **matière**, **titre**, **date**
    et **langue** (fr / en), puis l'enregistrement part dans la file d'attente.
 
 Le dossier final est
 `<dossier des cours>\<Niveau>\<Matière>\Enregistrements\<AAAA-MM-JJ>_<titre>\`.
+
+### Enregistrer le son de l'ordi (visio, vidéo, replay)
+
+Sous le VU-mètre, trois boutons choisissent la source avant de démarrer :
+
+- **Micro** : comme avant, le micro seul ;
+- **Ordi** : le son joué par l'ordinateur, sans le micro ;
+- **Les deux** : le son de l'ordi mélangé au micro (pour un cours en visio où l'on parle aussi).
+
+**Choisir…** ouvre la liste des applis ouvertes : **tout le son de l'ordi** (sauf Amphi), ou
+**seulement les fenêtres cochées** (une ou plusieurs). 🔊 marque celles qui jouent du son en
+ce moment ; les applis qui jouent du son sans fenêtre (ex. `AMPLibraryAgent` pour Apple Music)
+apparaissent aussi.
+
+Windows capte le son **par appli, pas par onglet** : cocher une fenêtre Chrome ou Edge
+enregistre tous les onglets du navigateur. Le choix est mémorisé par nom d'appli (`chrome.exe`…)
+et retrouvé au démarrage de l'enregistrement, même si l'appli a été relancée entre-temps.
+
+Le gain micro ne s'applique qu'au micro. En mode **Ordi** seul, l'alerte « aucun son » attend
+60 s (une vidéo en pause est normale) au lieu de 12 s.
 
 ### Si Amphi plante pendant un cours
 
