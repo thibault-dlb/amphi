@@ -106,7 +106,7 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
    Matière, titre et langue saisis pendant la capture sont dans la clé `info` du sidecar.
 2. À la validation (automatique après 10 s si la matière est renseignée), une ligne `queued` est
    ajoutée dans `amphi.db` ; l'UI lance le worker et dépose l'audio sur OneDrive (`relay.deposit`).
-   Toutes les minutes, `relay.sync_tick` (thread) dépose ce qui manque, prend en charge les cours
+   Toutes les 30 s, `relay.sync_tick` (thread) dépose ce qui manque, prend en charge les cours
    de l'autre PC (dossier de travail `.staging\relay_<id>` qui pointe vers l'audio) et met à jour
    les lignes (« pris par / terminé par <PC> »).
 3. Le worker transcrit (`segments.jsonl` après chaque segment), écrit `transcript.md`, puis

@@ -107,12 +107,12 @@ dossier du cours dans OneDrive sert de boîte aux lettres.
 |---|---|
 | `audio.flac` | déposé à la fin de l'enregistrement (jamais sous le nom final tant qu'il est incomplet) |
 | `meta.json` | `etat` (`a_transcrire` → `transcrit`), `deposited_by`, `audio_bytes`, `finished_by`, `finished_at` |
-| `.amphi\verrou-<PC>.json` | verrou du PC qui transcrit (un fichier par PC, rafraîchi toutes les 2 min) |
+| `.amphi\verrou-<PC>.json` | verrou du PC qui transcrit (un fichier par PC, rafraîchi toutes les 30 s) |
 
 Règles :
 
 - Le PC qui enregistre transcrit **aussitôt** et pose son verrou.
-- L'autre PC cherche toutes les minutes (niveau des Réglages) les dossiers avec un audio complet,
+- L'autre PC cherche toutes les 30 s (niveau des Réglages) les dossiers avec un audio complet,
   sans `transcript.md`, sans verrou vivant, déposés depuis plus de 2 min. Il les transcrit
   **depuis le début**. Un dossier sans `meta.json` est pris aussi (matière et niveau = dossiers
   parents, date et titre = nom du dossier, langue = celle du dernier cours de la matière).
