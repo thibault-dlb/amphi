@@ -14,7 +14,11 @@ amphi/
   power.py          secteur / batterie, blocage de la veille (ctypes)
   logging_setup.py  journaux par processus, rotation
   audio/
-    recorder.py     capture PortAudio : pause sans coupure, marqueurs, sidecar anti-crash
+    recorder.py     capture (micro / son de l'ordi / les deux) : pause sans coupure,
+                    marqueurs, sidecar anti-crash
+    mixer.py        tampons anti-gigue + thread qui mélange les sources à 48 kHz
+    winloopback.py  son d'un arbre de processus (WASAPI process loopback, comtypes)
+    windows.py      fenêtres / applis captables, applis qui jouent du son
     devices.py      liste et choix du micro
     winmic.py       état muet / niveau du micro Windows (COM)
     encode.py       ffmpeg : FLAC/Opus, réparation WAV, découpe, normalisation
@@ -28,7 +32,10 @@ amphi/
   library/
     store.py        base SQLite partagée (mode WAL)
     scan.py         découverte des niveaux et matières dans OneDrive\Cours
-    importer.py     recrée l'historique local depuis les meta.json livrés dans OneDrive
+    relay.py        relais entre deux PC via OneDrive : dépôt, verrou par PC, prise en charge,
+                    premier fini gagne, copies de conflit
+    importer.py     historique : recrée les lignes de la file à partir des cours déjà livrés
+    retranscribe.py retranscription d'un cours depuis son archive audio
   moodle/
     client.py       API REST Moodle (lecture), nom de matière, sections Paris, relances réseau
     model.py        Devoir, EventSpec, EventInfo
@@ -68,6 +75,9 @@ drapeaux** ; aucun socket entre eux.
 | `.force_battery` | UI | transcrire malgré la batterie ; retiré quand la file est vide |
 | `.index.lock` | worker / CLI | écriture de l'index des thèmes en cours |
 
+Dans OneDrive, chaque dossier de cours peut contenir `.amphi\verrou-<PC>.json` (verrou du PC qui
+transcrit, voir [transcription.md](transcription.md#deux-pc-via-onedrive)).
+
 ## Base SQLite (`amphi.db`)
 
 Une table, `recordings`, en mode WAL (UI et worker y accèdent en même temps,
@@ -87,8 +97,19 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
 ## Parcours d'un enregistrement
 
 1. `Recorder` écrit `.staging\rec_<…>\capture.wav` depuis un thread dédié (jamais dans le
-   callback audio) et réécrit `recording.json` toutes les 2 s.
-2. À la validation, une ligne `queued` est ajoutée dans `amphi.db` ; l'UI lance le worker.
+   callback audio) et réécrit `recording.json` toutes les 2 s (avec les sources, clé `capture`,
+   pour reprendre à l'identique).
+   - Micro seul : le callback PortAudio alimente directement le writer.
+   - Son de l'ordi : une `ProcessLoopbackSource` par appli (mode INCLUDE de son arbre de
+     processus) ou une seule en mode EXCLUDE du processus d'Amphi pour « tout le son ». Chaque
+     source et le micro remplissent un `FrameBuffer` ; le `Mixer` les somme toutes les 20 ms sur
+     l'horloge système (silence si une source ne livre rien, rognage si elle dérive).
+   Matière, titre et langue saisis pendant la capture sont dans la clé `info` du sidecar.
+2. À la validation (automatique après 10 s si la matière est renseignée), une ligne `queued` est
+   ajoutée dans `amphi.db` ; l'UI lance le worker et dépose l'audio sur OneDrive (`relay.deposit`).
+   Toutes les minutes, `relay.sync_tick` (thread) dépose ce qui manque, prend en charge les cours
+   de l'autre PC (dossier de travail `.staging\relay_<id>` qui pointe vers l'audio) et met à jour
+   les lignes (« pris par / terminé par <PC> »).
 3. Le worker transcrit (`segments.jsonl` après chaque segment), écrit `transcript.md`, puis
    **livre** : audio archivé, `transcript.md` et `meta.json` dans le dossier de la matière
    (statut `transcribed`).
@@ -104,7 +125,8 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
 | `nvidia-cublas-cu12`, `nvidia-cudnn-cu12` | bibliothèques CUDA pour CTranslate2 (GPU NVIDIA), sans toolkit CUDA |
 | `PySide6` | interface |
 | `sounddevice`, `soundfile`, `numpy` | capture, écriture WAV, niveaux |
-| `psutil` | priorité du worker, verrou, benchmark |
+| `psutil` | priorité du worker, verrou, benchmark, processus racine des applis captées |
+| `comtypes` | capture du son de l'ordi (WASAPI process loopback, sessions audio) |
 | `google-genai` | Gemini (facultatif à l'usage) |
 | `httpx` | API Moodle |
 | `caldav`, `icalendar` | agenda iCloud |

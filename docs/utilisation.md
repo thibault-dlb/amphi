@@ -19,13 +19,40 @@ l'icône de la zone de notification → **Quitter**.
      la reprise ; les pauses ne figurent pas dans l'enregistrement.
    - **＋** ou `Ctrl+M` : **marqueur « important »**. Il apparaît dans le transcript
      (`> ⭐ [hh:mm:ss] — marqueur « important »`) et dans une section récapitulative.
-   - L'indicateur de niveau signale un micro muet ou silencieux depuis 12 s, et les pertes
+   - L'indicateur de niveau signale une source muette depuis 12 s (60 s pour le son de l'ordi seul), et les pertes
      d'audio (dépassements de buffer).
-3. Bouton rouge à nouveau : **arrêter**. Un dialogue demande **matière**, **titre**, **date**
-   et **langue** (fr / en), puis l'enregistrement part dans la file d'attente.
+   - **Matière**, **titre** et **langue** du cours se renseignent à tout moment, avant ou pendant
+     la capture (champs sous la source). Ils sont écrits dans `recording.json` : retrouvés après
+     un plantage ou une reprise. Choisir une matière propose la langue de son dernier cours.
+3. Bouton rouge à nouveau : **arrêter**.
+   - **Matière renseignée** : classement automatique. Un bandeau annonce « Classé dans … » et
+     l'enregistrement part en transcription au bout de 10 s ; **Classer maintenant** l'envoie tout
+     de suite, **Modifier…** ouvre la fenêtre de classement. Titre vide : « Cours AAAA-MM-JJ ».
+   - **Matière non renseignée** : un dialogue demande **matière**, **titre**, **date** et
+     **langue** (fr / en), pré-rempli avec ce qui a été saisi.
 
 Le dossier final est
 `<dossier des cours>\<Niveau>\<Matière>\Enregistrements\<AAAA-MM-JJ>_<titre>\`.
+
+### Enregistrer le son de l'ordi (visio, vidéo, replay)
+
+Sous le VU-mètre, trois boutons choisissent la source avant de démarrer :
+
+- **Micro** : comme avant, le micro seul ;
+- **Ordi** : le son joué par l'ordinateur, sans le micro ;
+- **Les deux** : le son de l'ordi mélangé au micro (pour un cours en visio où l'on parle aussi).
+
+**Choisir…** ouvre la liste des applis ouvertes : **tout le son de l'ordi** (sauf Amphi), ou
+**seulement les fenêtres cochées** (une ou plusieurs). 🔊 marque celles qui jouent du son en
+ce moment ; les applis qui jouent du son sans fenêtre (ex. `AMPLibraryAgent` pour Apple Music)
+apparaissent aussi.
+
+Windows capte le son **par appli, pas par onglet** : cocher une fenêtre Chrome ou Edge
+enregistre tous les onglets du navigateur. Le choix est mémorisé par nom d'appli (`chrome.exe`…)
+et retrouvé au démarrage de l'enregistrement, même si l'appli a été relancée entre-temps.
+
+Le gain micro ne s'applique qu'au micro. En mode **Ordi** seul, l'alerte « aucun son » attend
+60 s (une vidéo en pause est normale) au lieu de 12 s.
 
 ### Si Amphi plante pendant un cours
 
@@ -34,6 +61,19 @@ La capture est écrite en continu dans `.staging\<id>\capture.wav`, avec un fich
 l'enregistrement non classé et propose **Classer maintenant**, **Garder pour plus tard** ou
 **Supprimer** ; un enregistrement suspendu peut aussi être **repris**. Le WAV est réparé par
 ffmpeg si besoin.
+
+## Deux ordinateurs
+
+Si deux PC partagent le même dossier OneDrive des cours, ils se partagent la transcription
+(détail dans [transcription.md](transcription.md#deux-pc-via-onedrive)) :
+
+- à la fin d'un enregistrement, l'audio est déposé tout de suite dans le dossier du cours
+  (`audio.flac` + `meta.json`) et ce PC transcrit aussitôt ;
+- l'autre PC, s'il est allumé avec Amphi lancé, repère un cours déposé que personne ne transcrit
+  (au bout de 2 min environ) et le prend en charge ; la file affiche alors « pris par <PC> » ;
+- le premier PC à finir gagne : l'autre abandonne son travail (« terminé par <PC> »).
+
+Mêmes réglages sur les deux PC (dossier des cours, niveau, clé Gemini), et la même version d'Amphi.
 
 ## La file d'attente
 

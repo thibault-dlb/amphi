@@ -142,8 +142,22 @@ class ValidateDialog(QDialog):
             )
         self._date.dateChanged.connect(self._update_preview)
         self._matiere.currentTextChanged.connect(self._on_matiere_changed)
+
+        # ce qui a été saisi pendant l'enregistrement (tuile Enregistrement)
+        info = getattr(rec, "info", None) or {}
+        if info.get("matiere"):
+            self._matiere.setCurrentText(str(info["matiere"]))  # (règle aussi la langue)
+        if info.get("titre"):
+            self._titre.setText(str(info["titre"]))
+        if info.get("langue") in ("fr", "en"):
+            (self._en if info["langue"] == "en" else self._fr).setChecked(True)
+
         self._update_preview()
-        (self._niveau if not cfg.niveau else self._matiere).setFocus()
+        if info.get("matiere") and cfg.niveau:
+            self._ok.setDefault(True)
+            self._ok.setFocus()  # tout est renseigné : Entrée suffit
+        else:
+            (self._niveau if not cfg.niveau else self._matiere).setFocus()
 
     # ------------------------------------------------------------------
     def _current_date(self) -> str:

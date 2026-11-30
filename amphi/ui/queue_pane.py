@@ -128,6 +128,11 @@ class QueueItem(QFrame):
             Status.SUMMARY_FAILED: "✓ Transcript OK · résumé en échec",
             Status.INDEX_FAILED: "✓ Transcript + résumé OK · index en échec",
         }.get(r.status, r.status)
+        # relais OneDrive : un autre PC a pris le cours, ou l'a livré
+        if r.stage.startswith("pris par ") and r.status in (Status.QUEUED, Status.PAUSED_NO_AC):
+            label = f"{label} · {r.stage}"
+        elif r.status == Status.DONE and r.stage.startswith("terminé par "):
+            label = f"✓ T{r.stage[1:]}"
         self._status.setText(label)
         self._status.setStyleSheet(f"font-size:12px;color:{colour};")
         if r.error:

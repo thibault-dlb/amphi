@@ -87,6 +87,9 @@ class Config:
     mic_name_hint: str = ""                      # sous-chaîne du nom ; vide = micro par défaut de Windows
     mic_device_id: int | None = None             # override explicite (sinon: heuristique)
     mic_gain_db: float = 0.0                     # amplification numérique à la capture (0..24)
+    capture_mode: str = "mic"                    # mic | system | both (son de l'ordi)
+    system_scope: str = "all"                    # all | apps : tout le son ou certaines applis
+    capture_exes: list[str] = field(default_factory=list)  # applis choisies (ex. "chrome.exe")
     keep_audio_format: str = "flac"              # flac | wav | opus | none
     sample_rate: int = 16000
 
