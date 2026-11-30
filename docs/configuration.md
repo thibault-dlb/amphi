@@ -24,9 +24,12 @@ matière vide donne `Divers`.
 |---|---|---|
 | `mic_name_hint` | `""` | sous-chaîne pour choisir le micro ; vide = entrée par défaut de Windows |
 | `mic_device_id` | `null` | périphérique imposé (sinon `mic_name_hint`, puis entrée par défaut) |
-| `mic_gain_db` | `0` | gain numérique à la capture (0 à 24 dB) |
-| `keep_audio_format` | `flac` | `flac`, `wav`, `opus` ou `none` |
-| `sample_rate` | `16000` | fréquence enregistrée dans les métadonnées (la capture se fait à la fréquence native du micro) |
+| `mic_gain_db` | `0` | gain numérique à la capture (0 à 24 dB), micro uniquement |
+| `capture_mode` | `mic` | `mic`, `system` (son de l'ordi) ou `both` (les deux mélangés) |
+| `system_scope` | `all` | `all` (tout le son sauf Amphi) ou `apps` (applis de `capture_exes`) |
+| `capture_exes` | `[]` | applis à capter, par nom d'exe (ex. `["chrome.exe", "Teams.exe"]`) |
+| `keep_audio_format` | `flac` | `flac`, `wav` ou `opus` (`none` est traité comme `flac` : l'autre PC a besoin de l’audio) |
+| `sample_rate` | `16000` | fréquence enregistrée dans les métadonnées (la capture se fait à la fréquence native du micro, ou à 48 kHz avec le son de l'ordi) |
 
 ## Comportement
 

@@ -24,7 +24,7 @@ import psutil
 
 from ..audio import encode
 from ..config import Config
-from ..library.retranscribe import RETRANSCRIBE_MARK
+from ..library import relay
 from ..library.store import Recording, Store
 from ..logging_setup import setup
 from ..models import RecordingMeta, Status
@@ -40,21 +40,33 @@ log = logging.getLogger(__name__)
 IDLE_EXIT_S = 180.0
 BATTERY_POLL_S = 20.0
 
-# Retranscription (library/retranscribe.py) : le dossier de travail contient RETRANSCRIBE_MARK,
-# {"audio": "<archive audio du cours>"}. Le worker lit alors cet audio au lieu de capture.wav,
-# ne ré-archive pas l'audio (l'original n'est jamais réécrit) et remplace transcript.md,
-# resume.md et l'entrée de l'index.
+# Le dossier de travail peut contenir RETRANSCRIBE_MARK, {"audio": "<archive audio du cours>"} :
+# le worker lit alors cet audio au lieu de capture.wav et ne le réécrit jamais. Deux cas
+# (library/relay.job_mode) :
+#  - retranscription demandée à la main : remplace transcript.md, resume.md et l'entrée de l'index ;
+#  - cours déposé par l'autre PC (mode « relay ») : première transcription, avec verrou OneDrive.
 
 
 def _retranscribe_source(work: Path | None) -> Path | None:
-    """Audio d'archive à retranscrire si `work` est un dossier de retranscription, sinon None."""
-    if work is None:
-        return None
-    try:
-        data = json.loads((work / RETRANSCRIBE_MARK).read_text(encoding="utf-8"))
-        return Path(data["audio"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    """Audio d'archive à lire à la place de capture.wav (retranscription ou cours repris de
+    l'autre PC), sinon None (enregistrement normal)."""
+    return relay.job_mode(work)[1]
+
+
+class Superseded(TranscriptionInterrupted):
+    """L'autre PC a livré le transcript avant nous : on abandonne notre travail."""
+
+    def __init__(self, by: str) -> None:
+        super().__init__(by)
+        self.by = by
+
+
+class TakenElsewhere(Exception):
+    """Cours repris de OneDrive, mais un autre PC l'a verrouillé entre-temps : on le lui laisse."""
+
+    def __init__(self, by: str) -> None:
+        super().__init__(by)
+        self.by = by
 
 
 # --------------------------------------------------------------------------- #
@@ -180,10 +192,27 @@ def _user_paused(store: Store, job_id: int) -> bool:
     return fresh is not None and fresh.status == Status.PAUSED_USER
 
 
-def _cancel_fn(cfg: Config, store: Store, job_id: int):
+def _cancel_fn(cfg: Config, store: Store, job_id: int, target: Path | None = None):
     """Interrompt la passe en cours si le worker doit s'effacer (batterie /
-    enregistrement / arrêt) ou si l'utilisateur a cliqué « Pause »."""
-    return lambda: _should_stand_down(cfg) or _user_paused(store, job_id)
+    enregistrement / arrêt) ou si l'utilisateur a cliqué « Pause ».
+
+    Avec `target` (relais OneDrive), rafraîchit aussi le verrou et lève `Superseded` dès que
+    l'autre PC a livré le transcript (contrôle toutes les 20 s au plus)."""
+    last = 0.0
+
+    def _cancel() -> bool:
+        nonlocal last
+        if _should_stand_down(cfg) or _user_paused(store, job_id):
+            return True
+        if target is not None and time.monotonic() - last > 20.0:
+            last = time.monotonic()
+            relay.heartbeat(target)
+            by = relay.finished_elsewhere(target)
+            if by:
+                raise Superseded(by)
+        return False
+
+    return _cancel
 
 
 def _transcribe(
@@ -280,7 +309,12 @@ def _transcribe_once(
         initial_prompt=prompt,
         hotwords=hotwords,
         on_segment=_on_seg,
-        should_cancel=_cancel_fn(cfg, store, job.id),
+        should_cancel=_cancel_fn(
+            cfg, store, job.id,
+            Path(job.target_dir)
+            if job.target_dir and relay.job_mode(work)[0] != relay.MODE_RETRANSCRIBE
+            else None,
+        ),
     )
     for _ in seg_iter:  # la consommation déclenche _on_seg ; l'interruption remonte
         pass
@@ -301,18 +335,18 @@ def _finalize(
     engine: WhisperEngine | None = None,
 ) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    source = _retranscribe_source(work)  # None = enregistrement normal
+    mode, source = relay.job_mode(work)  # source None = enregistrement normal
+    if mode != relay.MODE_RETRANSCRIBE:
+        by = relay.finished_elsewhere(target)  # dernier contrôle avant d'écrire : premier fini gagne
+        if by:
+            raise Superseded(by)
     if source is None:
-        audio_path = encode.archive_audio(work / "capture.wav", target, cfg.keep_audio_format)
+        # dépose l'audio sur OneDrive s'il n'y est pas déjà (l'interface s'en charge en général)
+        audio_path = relay.deposit(target, work / "capture.wav", job.meta(), cfg.keep_audio_format)
     else:
-        audio_path = source  # retranscription : l'archive audio n'est jamais réécrite
+        audio_path = source  # l'archive audio n'est jamais réécrite
 
     transcript_target = target / "transcript.md"
-    shutil.copy2(work / "transcript.md", transcript_target)
-    if source is not None:
-        # l'ancien résumé décrit l'ancien transcript : il est remplacé (Gemini le refait,
-        # puis l'index — merge_course écarte les anciens passages de ce cours)
-        (target / "resume.md").unlink(missing_ok=True)
 
     from .. import __version__
 
@@ -340,11 +374,16 @@ def _finalize(
         "condition_on_previous_text": not bool(job_hotwords),
     }
     payload["finalized_at"] = time.time()
-    if source is not None:
+    if mode == relay.MODE_RETRANSCRIBE:
         payload["retranscribed_at"] = payload["finalized_at"]
-    (target / "meta.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    relay.stamp_finished(payload, relay.read_meta(target))  # qui a fini, quand
+    # meta.json AVANT transcript.md : dès que le transcript existe, on sait déjà qui l'a signé
+    relay.write_json(target / "meta.json", payload)
+    shutil.copy2(work / "transcript.md", transcript_target)
+    if mode == relay.MODE_RETRANSCRIBE:
+        # l'ancien résumé décrit l'ancien transcript : il est remplacé (Gemini le refait,
+        # puis l'index — merge_course écarte les anciens passages de ce cours)
+        (target / "resume.md").unlink(missing_ok=True)
 
     store.update(
         job.id,
@@ -487,19 +526,59 @@ def _process(
     if not job.target_dir:
         raise RuntimeError(f"job {job.id} sans dossier cible")
     target = Path(job.target_dir)
+    mode = relay.job_mode(work)[0]
+    shared = mode != relay.MODE_RETRANSCRIBE  # relais OneDrive (une retranscription est voulue)
+
+    if shared:
+        by = relay.finished_elsewhere(target)
+        if by:
+            raise Superseded(by)  # l'autre PC a déjà livré : rien à faire
+        if mode == relay.MODE_RELAY and job.status == Status.QUEUED and job.checkpoint_s <= 0:
+            holder = relay.foreign_claim(target)
+            if holder:
+                raise TakenElsewhere(holder)  # pas commencé ici, l'autre PC s'en occupe
 
     if work and not (work / "transcript.md").exists():
         if _user_paused(store, job.id):
             raise TranscriptionInterrupted  # pause demandée pile avant le démarrage
+        if shared:
+            relay.claim(target)  # verrou posé avant le premier segment
         _transcribe(job, cfg, store, engine, work, tick)
 
     # retranscription : on livre toujours, même si un ancien transcript est déjà dans la cible
-    if _retranscribe_source(work) is not None or not (target / "transcript.md").exists():
+    if not shared or not (target / "transcript.md").exists():
         if not work:
             raise FileNotFoundError("staging nettoyé mais transcript absent de la cible")
         _finalize(job, cfg, store, work, target, engine)  # pose le statut TRANSCRIBED
     elif job.status != Status.TRANSCRIBED:
         store.set_status(job.id, Status.TRANSCRIBED)  # reprise après crash post-livraison
+    if shared:
+        relay.release(target)  # transcript livré : le verrou n'a plus lieu d'être
+
+
+def _staging_of(job: Recording) -> Path | None:
+    return Path(job.staging_dir) if job.staging_dir else None
+
+
+def _superseded(store: Store, job: Recording, by: str) -> None:
+    """Un autre PC a livré le transcript avant nous (premier fini gagne) : on garde le sien,
+    on jette notre travail."""
+    safe = relay.mark_superseded(store, job, by)
+    relay.release_all()
+    # l'audio de notre propre enregistrement n'est jeté que s'il est bien sur OneDrive
+    if safe:
+        _cleanup(store, job.id, _staging_of(job))
+    log.info("Job %d : transcript déjà livré par %s — travail abandonné", job.id, by)
+
+
+def _drop_taken(store: Store, job: Recording, by: str) -> None:
+    """Cours repris de OneDrive que l'autre PC a verrouillé avant qu'on commence : on l'oublie
+    (il sera repris plus tard si l'autre PC l'abandonne)."""
+    work = _staging_of(job)
+    if work is not None:
+        _remove_tree(work)
+    store.delete(job.id)
+    log.info("Job %d laissé à %s (verrou actif)", job.id, by)
 
 
 def _run_summary(job_id: int, cfg: Config) -> None:
@@ -509,6 +588,11 @@ def _run_summary(job_id: int, cfg: Config) -> None:
         job = store.get(job_id)
         if job is None or not job.target_dir:
             return
+        if relay.job_mode(_staging_of(job))[0] != relay.MODE_RETRANSCRIBE:
+            by = relay.finished_elsewhere(Path(job.target_dir))
+            if by:  # le transcript retenu est celui de l'autre PC : c'est lui qui résume
+                _superseded(store, job, by)
+                return
         try:
             _maybe_summarize(job, cfg, store, Path(job.target_dir))
         except TranscriptionInterrupted:
@@ -620,12 +704,14 @@ def run(idle_exit: float = IDLE_EXIT_S, once: bool = False) -> int:
                 if job.status == Status.TRANSCRIBING:
                     store.set_status(job.id, Status.PAUSED_NO_AC)
                 log.info("Enregistrement en cours — worker en retrait")
+                relay.heartbeat_all()  # pendant une capture, le verrou est gardé
                 if once:
                     break
                 time.sleep(5.0)
                 continue
 
             if _on_battery_blocked(cfg):
+                relay.release_all()  # sur batterie, l'autre PC peut prendre le cours
                 if job.status not in (Status.PAUSED_NO_AC,) and job.status in Status.ACTIONABLE:
                     store.set_status(job.id, Status.PAUSED_NO_AC)
                     log.info("Sur batterie — job %d en pause", job.id)
@@ -644,25 +730,34 @@ def run(idle_exit: float = IDLE_EXIT_S, once: bool = False) -> int:
                         _submit_summaries(store, Config.load(), summary_pool, in_flight),
                     ),
                 )
+            except Superseded as exc:
+                _superseded(store, job, exc.by)
+            except TakenElsewhere as exc:
+                _drop_taken(store, job, exc.by)
             except TranscriptionInterrupted:
                 if WORKER_STOP_FLAG.exists():
                     log.info("Interrompu par l'arrêt — checkpoint conservé.")
-                    break
+                    break  # le verrou est rendu par le « finally »
                 if _user_paused(store, job.id):
+                    relay.release_all()  # pause manuelle : l'autre PC peut prendre le cours
                     log.info("Job %d mis en pause par l'utilisateur — checkpoint conservé.", job.id)
                     if once:
                         break
                     continue
+                if _on_battery_blocked(cfg):
+                    relay.release_all()  # (pause pour une capture : le verrou est gardé)
                 store.set_status(job.id, Status.PAUSED_NO_AC)
                 log.info("Job %d interrompu (batterie/enregistrement) — reprise plus tard", job.id)
                 time.sleep(BATTERY_POLL_S)
             except Exception as exc:  # noqa: BLE001
                 log.exception("Échec du job %d", job.id)
+                relay.release_all()
                 _fail(store, job, exc)
 
             if once:
                 break
     finally:
+        relay.release_all()  # d'abord : l'autre PC peut reprendre sans attendre la fin d'un résumé
         # on laisse le résumé en cours se terminer (transcript déjà livré de toute
         # façon) ; ceux encore en file d'attente du pool sont annulés.
         summary_pool.shutdown(wait=True, cancel_futures=True)

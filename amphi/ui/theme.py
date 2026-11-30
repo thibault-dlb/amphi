@@ -74,6 +74,12 @@ QPushButton#Pause[paused="false"] {{ border-color: {COLORS['amber']}; color: {CO
 QPushButton#IconBtn {{ background: transparent; border: none; padding: 4px 8px; color: {COLORS['dim']}; font-size: 14px; }}
 QPushButton#IconBtn:hover {{ color: {COLORS['text']}; }}
 QPushButton#IconBtn[active="true"] {{ color: {COLORS['accent']}; }}
+QPushButton#Seg {{ padding: 4px 6px; font-size: 12px; }}
+QPushButton#Seg:checked {{ background: {COLORS['accent']}; border-color: {COLORS['accent']}; color: white; font-weight: 600; }}
+QPushButton#Seg:checked:disabled {{ background: #2c3e5c; border-color: #2c3e5c; color: #b8c2d0; }}
+QPushButton#LinkBtn {{ background: transparent; border: none; padding: 0 2px; color: {COLORS['accent']}; font-size: 11px; }}
+QPushButton#LinkBtn:hover {{ text-decoration: underline; }}
+QPushButton#LinkBtn:disabled {{ color: #63666b; background: transparent; }}
 
 QComboBox, QLineEdit, QDateEdit, QPlainTextEdit, QSpinBox {{
     background: {COLORS['input']}; border: 1px solid {COLORS['border']};

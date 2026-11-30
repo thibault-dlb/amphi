@@ -1,17 +1,21 @@
-"""Capture micro robuste : pause/reprise sans artefact, marqueurs, résistance au crash.
+"""Capture robuste (micro, son de l'ordi, ou les deux) : pause/reprise sans artefact,
+marqueurs, résistance au crash.
 
 - Le flux PortAudio reste ouvert pendant les pauses (on jette les frames) : aucun
   clic ni perte au redémarrage.
 - L'écriture disque se fait dans un thread dédié, jamais dans le callback audio.
 - Un sidecar `recording.json` est réécrit toutes les 2 s : si l'app est tuée, on
   garde durée + marqueurs, et le WAV est réparable par ffmpeg.
-- On enregistre à la fréquence native du micro ; le rééchantillonnage vers 16 kHz
-  est fait par faster-whisper au moment de la transcription.
+- Micro seul : on enregistre à la fréquence native du micro ; le rééchantillonnage
+  vers 16 kHz est fait par faster-whisper au moment de la transcription.
+- Son de l'ordi (seul ou avec le micro) : tout passe à 48 kHz dans des tampons que le
+  `Mixer` additionne (voir mixer.py / winloopback.py) ; le gain ne touche que le micro.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
 import time
@@ -25,6 +29,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import __version__
 from ..models import Marker
+from .mixer import FrameBuffer, Mixer
+from .winloopback import LOOPBACK_RATE, ProcessLoopbackSource
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +42,32 @@ _CANDIDATE_RATES = (48000, 44100, 32000, 16000)
 # on considère que le micro ne délivre plus rien (coupé, mauvais périphérique…).
 _SILENCE_PEAK = 0.0015
 _SILENCE_SECONDS = 12.0
+# Son de l'ordi seul : une vidéo en pause ou un blanc de visio est normal, on attend plus.
+_SILENCE_SECONDS_SYSTEM = 60.0
+
+
+@dataclass
+class CaptureSpec:
+    """Ce qu'on enregistre : un micro, le son de l'ordi (tout ou certaines applis), ou les deux."""
+
+    mic_index: int | None = None
+    system: str = "off"                       # off | all | apps
+    apps: list[tuple[int, str]] = field(default_factory=list)  # (pid racine, exe)
+
+    @property
+    def has_mic(self) -> bool:
+        return self.mic_index is not None
+
+    @property
+    def mixed(self) -> bool:
+        return self.system != "off"
+
+    def to_json(self) -> dict:
+        return {
+            "mic": self.has_mic,
+            "system": self.system,
+            "apps": [exe for _pid, exe in self.apps],
+        }
 
 
 @dataclass
@@ -45,6 +77,8 @@ class RecordingResult:
     duration_s: float
     sample_rate: int
     markers: list[Marker] = field(default_factory=list)
+    # matière / titre / langue saisis pendant la capture (vide = pas renseigné)
+    info: dict = field(default_factory=dict)
 
 
 class RecorderState:
@@ -60,7 +94,7 @@ class Recorder(QObject):
     level = Signal(float, float)      # rms, peak  (0..1)
     tick = Signal(float)             # secondes capturées (hors pauses)
     state_changed = Signal(str)
-    silence = Signal(bool)           # True = plus aucun signal micro depuis un moment
+    silence = Signal(bool)           # True = plus aucun signal depuis un moment
     glitch = Signal(int)             # cumul de dépassements de buffer (audio perdu)
     error = Signal(str)
 
@@ -81,6 +115,7 @@ class Recorder(QObject):
         self._last_peak = 0.0
         self._status_flags = ""
         self._markers: list[Marker] = []
+        self._info: dict = {}
         self._staging_dir: Path | None = None
         self._started_at = 0.0
         self._last_sidecar = 0.0
@@ -89,6 +124,11 @@ class Recorder(QObject):
         self._gain = 1.0
         self._glitches = 0
         self._glitches_reported = 0
+        self._spec = CaptureSpec()
+        self._sources: list[ProcessLoopbackSource] = []
+        self._mic_buffer: FrameBuffer | None = None
+        self._mixer: Mixer | None = None
+        self._source_failed_reported: set[int] = set()
 
         self._poll = QTimer(self)
         self._poll.setInterval(50)
@@ -102,6 +142,23 @@ class Recorder(QObject):
     @property
     def markers(self) -> list[Marker]:
         return list(self._markers)
+
+    @property
+    def info(self) -> dict:
+        return dict(self._info)
+
+    def set_info(self, **fields: str) -> None:
+        """Matière, titre, langue du cours : écrits dans le sidecar, donc retrouvés après un
+        crash ou une reprise, et fournis dans le RecordingResult à l'arrêt."""
+        new = {k: v for k, v in fields.items() if v is not None}
+        if new == {k: self._info.get(k) for k in new}:
+            return
+        self._info.update(new)
+        self._write_sidecar(force=True)
+
+    @property
+    def spec(self) -> CaptureSpec:
+        return self._spec
 
     @property
     def marker_count(self) -> int:
@@ -127,32 +184,72 @@ class Recorder(QObject):
         self._silence_flagged = False
         self._glitches = 0
         self._glitches_reported = 0
+        self._source_failed_reported = set()
 
-    def _begin_capture(self, device_index: int) -> None:
+    def _begin_capture(self, spec: CaptureSpec) -> None:
+        self._spec = spec
         self._writer = threading.Thread(
             target=self._writer_loop, name="amphi-wav-writer", daemon=True
         )
         self._writer.start()
         try:
-            self._stream = sd.InputStream(
-                samplerate=self._sr,
-                device=device_index,
-                channels=1,
-                dtype="int16",
-                blocksize=0,
-                callback=self._callback,
-            )
-            self._stream.start()
+            if not spec.mixed:
+                self._stream = self._open_mic(spec.mic_index, self._callback)
+                self._stream.start()
+                return
+            # son de l'ordi d'abord : si Windows refuse, le micro n'est pas encore ouvert
+            if spec.system == "all":  # tout sauf Amphi (et son worker, processus enfant)
+                targets = [(os.getpid(), "tout le son de l'ordi", True)]
+            else:
+                targets = [(pid, exe, False) for pid, exe in spec.apps]
+            for pid, label, exclude in targets:
+                src = ProcessLoopbackSource(pid, exclude=exclude, label=label)
+                src.start()
+                self._sources.append(src)
+            buffers = [s.buffer for s in self._sources]
+            if spec.has_mic:
+                self._mic_buffer = FrameBuffer(self._sr)
+                buffers.append(self._mic_buffer)
+                self._stream = self._open_mic(spec.mic_index, self._mic_callback)
+            self._mixer = Mixer(self._sr, buffers, self._on_mixed_block)
+            self._mixer.start()
+            if self._stream is not None:
+                self._stream.start()
         except Exception:  # noqa: BLE001
             self._teardown_partial()
             raise  # le pane affiche l'erreur ; le signal error reste pour l'asynchrone
 
-    def start(self, device_index: int, staging_dir: Path) -> None:
+    def _open_mic(self, device_index: int, callback) -> sd.InputStream:
+        kw = {}
+        try:
+            sd.check_input_settings(
+                device=device_index, samplerate=self._sr, channels=1, dtype="int16"
+            )
+        except Exception as exc:  # noqa: BLE001
+            # mode mixte forcé à 48 kHz : WASAPI sait convertir, les autres API non
+            hostapi = sd.query_hostapis()[sd.query_devices(device_index)["hostapi"]]["name"]
+            if "wasapi" not in hostapi.casefold():
+                raise RuntimeError(
+                    f"Ce micro ne sait pas enregistrer à {self._sr} Hz avec le son de "
+                    "l'ordi — choisis un micro « Windows WASAPI » dans les Réglages."
+                ) from exc
+            kw["extra_settings"] = sd.WasapiSettings(auto_convert=True)
+        return sd.InputStream(
+            samplerate=self._sr,
+            device=device_index,
+            channels=1,
+            dtype="int16",
+            blocksize=0,
+            callback=callback,
+            **kw,
+        )
+
+    def start(self, spec: CaptureSpec, staging_dir: Path) -> None:
         if self._state in (RecorderState.RECORDING, RecorderState.PAUSED):
             raise RuntimeError("Un enregistrement est déjà en cours.")
         staging_dir.mkdir(parents=True, exist_ok=True)
         self._staging_dir = staging_dir
-        self._sr = self._negotiate_samplerate(device_index)
+        self._sr = LOOPBACK_RATE if spec.mixed else self._negotiate_samplerate(spec.mic_index)
 
         import soundfile as sf
 
@@ -167,14 +264,17 @@ class Recorder(QObject):
         self._captured_frames = 0
         self._written_frames = 0
         self._markers = []
-        self._begin_capture(device_index)
+        self._info = {}
+        self._begin_capture(spec)
 
         self._write_sidecar()
         self._poll.start()
         self._set_state(RecorderState.RECORDING)
-        log.info("Enregistrement démarré : %s @ %d Hz", staging_dir.name, self._sr)
+        log.info(
+            "Enregistrement démarré : %s @ %d Hz (%s)", staging_dir.name, self._sr, spec.to_json()
+        )
 
-    def resume_recording(self, device_index: int, staging_dir: Path) -> None:
+    def resume_recording(self, spec: CaptureSpec, staging_dir: Path) -> None:
         """Reprend un enregistrement mis en pause lors d'une session précédente :
         rouvre `capture.wav` en ajout et restaure durée + marqueurs. État = PAUSED."""
         if self._state in (RecorderState.RECORDING, RecorderState.PAUSED):
@@ -182,15 +282,21 @@ class Recorder(QObject):
 
         side = json.loads((staging_dir / SIDECAR).read_text(encoding="utf-8"))
         self._sr = int(side.get("sample_rate", 48000))
-        try:
-            sd.check_input_settings(
-                device=device_index, samplerate=self._sr, channels=1, dtype="int16"
-            )
-        except Exception as exc:  # noqa: BLE001
+        if spec.mixed and self._sr != LOOPBACK_RATE:
             raise RuntimeError(
-                f"Le micro ne peut pas reprendre à {self._sr} Hz — "
-                "termine cet enregistrement tel quel."
-            ) from exc
+                f"Cet enregistrement a été commencé au micro seul ({self._sr} Hz) — "
+                "il ne peut reprendre qu'au micro seul."
+            )
+        if not spec.mixed:
+            try:
+                sd.check_input_settings(
+                    device=spec.mic_index, samplerate=self._sr, channels=1, dtype="int16"
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError(
+                    f"Le micro ne peut pas reprendre à {self._sr} Hz — "
+                    "termine cet enregistrement tel quel."
+                ) from exc
 
         import soundfile as sf
 
@@ -202,9 +308,10 @@ class Recorder(QObject):
         self._captured_frames = int(round(float(side.get("captured_seconds", 0.0)) * self._sr))
         self._written_frames = self._captured_frames
         self._markers = [Marker(**m) for m in side.get("markers", [])]
+        self._info = dict(side.get("info") or {})
         self._paused = True  # on reprend là où l'utilisateur avait mis en pause
 
-        self._begin_capture(device_index)
+        self._begin_capture(spec)
         self._write_sidecar(force=True)
         self._poll.start()
         self._set_state(RecorderState.PAUSED)
@@ -257,8 +364,7 @@ class Recorder(QObject):
         log.info("Marqueur @ %.1fs (%s)", offset, label)
         return offset
 
-    def _teardown_stream_and_wav(self) -> None:
-        self._poll.stop()
+    def _stop_sources(self) -> None:
         if self._stream is not None:
             try:
                 self._stream.stop()
@@ -266,6 +372,20 @@ class Recorder(QObject):
             except Exception:  # noqa: BLE001
                 log.exception("Fermeture du flux")
             self._stream = None
+        for src in self._sources:
+            try:
+                src.stop()
+            except Exception:  # noqa: BLE001
+                log.exception("Arrêt de la capture %s", src.label)
+        self._sources = []
+        if self._mixer is not None:
+            self._mixer.stop()
+            self._mixer = None
+        self._mic_buffer = None
+
+    def _teardown_stream_and_wav(self) -> None:
+        self._poll.stop()
+        self._stop_sources()
 
         self._q.put(None)  # signal de fin au writer
         if self._writer is not None:
@@ -297,6 +417,7 @@ class Recorder(QObject):
             duration_s=round(duration, 2),
             sample_rate=self._sr,
             markers=list(self._markers),
+            info=dict(self._info),
         )
         self._write_sidecar(force=True, stopped=True, duration=duration)
         if self._silence_flagged:
@@ -319,19 +440,35 @@ class Recorder(QObject):
         info = sd.query_devices(device_index)
         return int(info["default_samplerate"])
 
-    def _callback(self, indata, frames, time_info, status) -> None:  # PortAudio thread
+    def _mic_status(self, status) -> None:
         if status:
             self._status_flags = str(status)
             if getattr(status, "input_overflow", False) and not self._paused:
                 self._glitches += 1
 
+    def _amplify(self, indata):
         if self._gain != 1.0 and indata.size:
-            data = np.clip(
-                indata.astype(np.int32) * self._gain, -32768, 32767
-            ).astype(np.int16)
-        else:
-            data = indata
+            return np.clip(indata.astype(np.int32) * self._gain, -32768, 32767).astype(np.int16)
+        return indata
 
+    def _callback(self, indata, frames, time_info, status) -> None:  # PortAudio thread
+        """Micro seul : le bloc part directement vers le WAV."""
+        self._mic_status(status)
+        data = self._amplify(indata)
+        self._process_block(data.copy() if data is indata else data, frames)
+
+    def _mic_callback(self, indata, frames, time_info, status) -> None:  # PortAudio thread
+        """Mode mixte : le micro alimente son tampon, le mixeur fait le reste."""
+        self._mic_status(status)
+        buf = self._mic_buffer
+        if buf is not None:
+            buf.push(self._amplify(indata))
+
+    def _on_mixed_block(self, data: np.ndarray) -> None:  # thread mixeur
+        self._process_block(data, len(data))
+
+    def _process_block(self, data: np.ndarray, frames: int) -> None:
+        """VU, compteur de durée et envoi au writer (sauf en pause). `data` lui appartient."""
         mono = data.reshape(-1)
         if mono.size:
             x = mono.astype(np.float32) / 32768.0
@@ -348,7 +485,7 @@ class Recorder(QObject):
             else:
                 paused = True
         if not paused:
-            self._q.put(data.copy() if data is indata else data)
+            self._q.put(data)
 
     def _writer_loop(self) -> None:
         while True:
@@ -372,6 +509,11 @@ class Recorder(QObject):
         self.level.emit(rms, peak)
         self.tick.emit(secs)
 
+        for src in self._sources:
+            if src.failed and id(src) not in self._source_failed_reported:
+                self._source_failed_reported.add(id(src))
+                self.error.emit(src.failed)
+
         if glitches > self._glitches_reported:
             self._glitches_reported = glitches
             self.glitch.emit(glitches)
@@ -384,12 +526,12 @@ class Recorder(QObject):
                 if self._silence_flagged:
                     self._silence_flagged = False
                     self.silence.emit(False)
-            elif not self._silence_flagged and now - self._audible_at >= _SILENCE_SECONDS:
+            elif not self._silence_flagged and now - self._audible_at >= self.silence_seconds:
                 self._silence_flagged = True
                 self.silence.emit(True)
                 log.warning(
-                    "Aucun signal micro depuis %.0f s — micro coupé ou muet ?",
-                    _SILENCE_SECONDS,
+                    "Aucun signal depuis %.0f s — source coupée ou muette ?",
+                    self.silence_seconds,
                 )
 
         if now - self._last_sidecar >= 2.0:
@@ -400,6 +542,10 @@ class Recorder(QObject):
                     self._wav.flush()
                 except Exception:  # noqa: BLE001
                     pass
+
+    @property
+    def silence_seconds(self) -> float:
+        return _SILENCE_SECONDS if self._spec.has_mic else _SILENCE_SECONDS_SYSTEM
 
     def _write_sidecar(
         self,
@@ -415,7 +561,7 @@ class Recorder(QObject):
             captured = self._captured_frames / self._sr
             paused = self._paused
         payload = {
-            "schema": 1,
+            "schema": 2,
             "app_version": __version__,
             "started_at": self._started_at,
             "sample_rate": self._sr,
@@ -425,6 +571,8 @@ class Recorder(QObject):
             "suspended": suspended,
             "status_flags": self._status_flags,
             "wav": CAPTURE_WAV,
+            "capture": self._spec.to_json(),
+            "info": dict(self._info),
             "markers": [
                 {"offset_s": m.offset_s, "label": m.label, "note": m.note} for m in self._markers
             ],
@@ -442,6 +590,7 @@ class Recorder(QObject):
 
     def _teardown_partial(self) -> None:
         self._poll.stop()
+        self._stop_sources()
         try:
             self._q.put_nowait(None)
         except Exception:  # noqa: BLE001

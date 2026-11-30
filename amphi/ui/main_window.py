@@ -59,6 +59,7 @@ log = logging.getLogger(__name__)
 
 _DETACHED = 0x00000008 | 0x08000000 | 0x00000200  # DETACHED | NO_WINDOW | NEW_GROUP
 _STACK_BELOW_WIDTH = 960  # en dessous : les trois tuiles s'empilent verticalement
+_AUTO_CLASS_DELAY_S = 10  # délai avant le classement automatique (matière saisie pendant la capture)
 
 
 class MainWindow(QMainWindow):
@@ -71,6 +72,10 @@ class MainWindow(QMainWindow):
         self._sleep_held = False
         self._glitch_seen = False
         self._sync_task = None
+        self._relay_task = None
+        self._relay_busy = False
+        self._auto: tuple[RecordingResult, RecordingMeta] | None = None  # classement en attente
+        self._auto_left = 0
         self._repartir_tailles = False   # tailles par défaut à appliquer au premier redimensionnement
 
         self.setWindowTitle("Amphi")
@@ -95,6 +100,12 @@ class MainWindow(QMainWindow):
         self._housekeeping.setInterval(5000)
         self._housekeeping.timeout.connect(self._tick)
         self._housekeeping.start()
+        # relais OneDrive : dépôt des enregistrements, prise en charge des cours de l'autre PC
+        self._relay_timer = QTimer(self)
+        self._relay_timer.setInterval(60_000)
+        self._relay_timer.timeout.connect(self._relay_tick)
+        self._relay_timer.start()
+        QTimer.singleShot(3000, self._relay_tick)
         if self.store.pending_exists():
             self.ensure_worker()
         if self.cfg.moodle.enabled and self.cfg.moodle.sync_on_startup:
@@ -251,6 +262,11 @@ class MainWindow(QMainWindow):
 
         self._banner = self._make_banner()
         v.addWidget(self._banner)
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(1000)
+        self._auto_timer.timeout.connect(self._auto_tick)
+        self._auto_bar = self._make_auto_bar()
+        v.addWidget(self._auto_bar)
 
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
         self._splitter.setChildrenCollapsible(False)
@@ -263,7 +279,7 @@ class MainWindow(QMainWindow):
         self._claude_watch = QTimer(self)
         self._claude_watch.setInterval(2000)
         self._claude_watch.timeout.connect(self._surveiller_claude)
-        self.recorder_pane = RecorderPane(self.cfg)
+        self.recorder_pane = RecorderPane(self.cfg, self.store)
         self.queue_pane = QueuePane(self.store)
         self._splitter.addWidget(self.moodle_pane)
         self._splitter.addWidget(self.recorder_pane)
@@ -455,12 +471,16 @@ class MainWindow(QMainWindow):
 
     def _on_silence_alert(self, silent: bool) -> None:
         if silent:
-            self.setWindowTitle("Amphi  ⚠  micro muet ?")
+            rec = self.recorder_pane.recorder
+            mic = rec.spec.has_mic
+            self.setWindowTitle("Amphi  ⚠  micro muet ?" if mic else "Amphi  ⚠  aucun son ?")
             self._tray.setToolTip("Amphi — ⚠ aucun son détecté")
             self._tray.showMessage(
                 "Amphi — aucun son détecté",
-                "Le micro ne capte rien depuis 12 s. Vérifie qu'il n'est pas coupé "
-                "(touche micro du clavier / paramètres son Windows).",
+                f"Rien n'est capté depuis {rec.silence_seconds:.0f} s. "
+                + ("Vérifie que le micro n'est pas coupé "
+                   "(touche micro du clavier / paramètres son Windows)." if mic
+                   else "Vérifie que l'appli choisie joue bien du son."),
                 QSystemTrayIcon.MessageIcon.Warning,
                 8000,
             )
@@ -514,6 +534,100 @@ class MainWindow(QMainWindow):
             self._sleep_held = False
 
     def _on_recording_finished(self, result: RecordingResult) -> None:
+        self._flush_auto_class()  # un classement encore en attente part tout de suite
+        meta = self._auto_meta(result)
+        if meta is None:
+            self._classify_dialog(result)  # matière pas renseignée : fenêtre de classement
+            return
+        # matière renseignée pendant la capture : classement automatique après un court délai,
+        # avec « Modifier… » pour corriger (rien n'est mis en file avant la fin du délai)
+        self._auto = (result, meta)
+        self._auto_left = _AUTO_CLASS_DELAY_S
+        self._auto_refresh_text()
+        self._auto_bar.setVisible(True)
+        self._auto_timer.start()
+
+    # -- classement automatique -------------------------------------------------
+    def _auto_meta(self, result: RecordingResult) -> RecordingMeta | None:
+        info = result.info or {}
+        matiere = str(info.get("matiere") or "").strip()
+        niveau = self.cfg.niveau.strip()
+        if not matiere or not niveau:
+            return None
+        jour = datetime.now().strftime("%Y-%m-%d")
+        return RecordingMeta(
+            titre=str(info.get("titre") or "").strip() or f"Cours {jour}",
+            matiere=matiere,
+            niveau=niveau,
+            date=jour,
+            langue="en" if info.get("langue") == "en" else "fr",
+            duree_s=result.duration_s,
+            sample_rate=result.sample_rate,
+            markers=list(result.markers),
+        )
+
+    def _make_auto_bar(self) -> QFrame:
+        f = QFrame()
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(10, 6, 8, 6)
+        lay.setSpacing(8)
+        self._auto_text = QLabel()
+        self._auto_text.setObjectName("Banner")
+        self._auto_text.setWordWrap(True)
+        lay.addWidget(self._auto_text, 1)
+        now = QPushButton("Classer maintenant")
+        now.setObjectName("Primary")
+        now.clicked.connect(self._flush_auto_class)
+        lay.addWidget(now)
+        edit = QPushButton("Modifier…")
+        edit.clicked.connect(self._edit_auto_class)
+        lay.addWidget(edit)
+        f.setVisible(False)
+        return f
+
+    def _auto_refresh_text(self) -> None:
+        if self._auto is None:
+            return
+        meta = self._auto[1]
+        langue = "anglais" if meta.langue == "en" else "français"
+        self._auto_text.setText(
+            f"Classé dans « {meta.matiere} » ({meta.niveau}) — « {meta.titre} », {langue} "
+            f"· transcription dans {self._auto_left} s"
+        )
+
+    def _auto_tick(self) -> None:
+        self._auto_left -= 1
+        if self._auto_left <= 0:
+            self._flush_auto_class()
+        else:
+            self._auto_refresh_text()
+
+    def _clear_auto(self) -> None:
+        self._auto_timer.stop()
+        self._auto_bar.setVisible(False)
+        self._auto = None
+
+    def _flush_auto_class(self) -> None:
+        """Met l'enregistrement en attente de classement automatique dans la file, maintenant."""
+        if self._auto is None:
+            return
+        result, meta = self._auto
+        self._clear_auto()
+        if meta.matiere not in self.cfg.matieres:  # comme la case cochée par défaut du dialogue
+            self.cfg.matieres = sorted({*self.cfg.matieres, meta.matiere}, key=str.casefold)
+            self.cfg.save()
+            self.recorder_pane.refresh_matieres()
+        self._queue_recording(meta, result.staging_dir)
+
+    def _edit_auto_class(self) -> None:
+        if self._auto is None:
+            return
+        result, _meta = self._auto
+        self._clear_auto()
+        self._classify_dialog(result)
+
+    def _classify_dialog(self, result: RecordingResult) -> None:
+        """Fenêtre « Classer l'enregistrement », pré-remplie avec ce qui a été saisi."""
         dlg = ValidateDialog(self.cfg, result, self.store, self)
         code = dlg.exec()
         if code == ValidateDialog.RESUME:
@@ -521,11 +635,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(
                     self, "Reprendre", "Termine d'abord l'enregistrement en cours."
                 )
-                self._on_recording_finished(result)  # rouvre le classement
+                self._classify_dialog(result)  # rouvre le classement
             elif self.recorder_pane.resume_recording(result.staging_dir):
                 self.recorder_pane.recorder.resume()  # repart tout de suite (pas en pause)
             else:
-                self._on_recording_finished(result)
+                self._classify_dialog(result)
             return
         if code == ValidateDialog.DELETE:
             shutil.rmtree(result.staging_dir, ignore_errors=True)
@@ -554,6 +668,36 @@ class MainWindow(QMainWindow):
         log.info("Enregistrement %d mis en file → %s", rec_id, target)
         self.queue_pane.refresh()
         self.ensure_worker()
+        self._relay_tick()  # dépose tout de suite l'audio sur OneDrive pour l'autre PC
+
+    def _relay_tick(self) -> None:
+        """Relais OneDrive (library/relay.py), hors thread UI : dépôt de l'audio, cours
+        déposés par l'autre PC, « pris par / terminé par <PC> »."""
+        if self._relay_busy:
+            return
+        from ..library import relay
+
+        self._relay_busy = True
+        cfg = self.cfg
+
+        def work() -> bool:
+            store = Store()  # connexion propre : celle de l'UI n'est pas partageable entre threads
+            try:
+                return relay.sync_tick(store, cfg)
+            finally:
+                store.close()
+
+        def done(changed: bool) -> None:
+            self._relay_busy = False
+            if changed:
+                self.queue_pane.refresh()
+                self.ensure_worker()
+
+        def failed(msg: str) -> None:
+            self._relay_busy = False
+            log.warning("Relais OneDrive : %s", msg)
+
+        self._relay_task = run_async(work, done, failed, parent=self)
 
     # ------------------------------------------------------------- worker
     def is_worker_running(self) -> bool:
@@ -731,7 +875,8 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_settings_applied(self) -> None:
-        self.recorder_pane._refresh_mic_label()
+        self.recorder_pane.refresh_source_label()
+        self.recorder_pane.refresh_matieres()
         self.recorder_pane.recorder.set_gain_db(self.cfg.mic_gain_db)  # live, même en cours
         self._act_ontop.setChecked(self.cfg.always_on_top)
         self._apply_always_on_top()
@@ -838,19 +983,21 @@ class MainWindow(QMainWindow):
                 fixed = d / "capture_fixed.wav"
                 if encode.repair_wav(wav, fixed):
                     fixed.replace(wav)
-            self._on_recording_finished(
+            self._classify_dialog(  # « Classer maintenant » : fenêtre pré-remplie, pas de délai
                 RecordingResult(
                     staging_dir=d,
                     wav_path=wav,
                     duration_s=dur or (encode.probe_duration(wav) or 0.0),
                     sample_rate=sr,
                     markers=markers,
+                    info=dict(meta_side.get("info") or {}),
                 )
             )
         return False
 
     # -------------------------------------------------------------- quitter
     def closeEvent(self, event) -> None:
+        self._flush_auto_class()  # un classement automatique en attente ne reste pas en suspens
         if self._quitting:
             event.accept()
             return

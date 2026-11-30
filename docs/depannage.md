@@ -9,6 +9,10 @@ Premier réflexe : les journaux dans `logs\` — `amphi.log` (interface, synchro
 |---|---|
 | Alerte « plus aucun signal micro » | micro coupé (touche muet, Réglages Windows) ou mauvais périphérique : Réglages → Micro & moteur |
 | Son trop faible | augmenter `mic_gain_db` ; `normalize_speech` aide aussi la transcription |
+| Son de l'ordi : on entend tous les onglets | normal : Windows capte par appli ; isoler la vidéo dans un autre navigateur |
+| Son de l'ordi : l'appli cochée reste muette | elle joue son son depuis un autre processus : dans **Choisir…**, cocher la ligne 🔊 correspondante (ex. `AMPLibraryAgent`), ou « tout le son » |
+| Boutons « Ordi » / « Les deux » grisés | Windows trop ancien (build 20348+ requis) ou `comtypes` absent : relancer `install.ps1` |
+| « Ce micro ne sait pas enregistrer à 48000 Hz » | en mode mixte, choisir un micro « Windows WASAPI » dans Réglages → Micro & moteur |
 | Compteur de pertes audio qui monte | CPU saturé : désactiver `transcribe_while_recording` pendant les cours |
 | Amphi a planté pendant un cours | relancer : l'enregistrement est retrouvé dans `.staging\` et proposé au classement |
 
@@ -26,6 +30,16 @@ Premier réflexe : les journaux dans `logs\` — `amphi.log` (interface, synchro
 | `worker.log` : « GPU inutilisable … — repli sur le CPU » | le modèle n'a pas pu se charger sur le GPU (souvent mémoire saturée : 4 Go de VRAM) ; fermer les applications gourmandes, ou `gpu_compute_type` = `int8_float16`, ou `model` plus petit |
 | `worker.log` : « Erreur GPU en cours de transcription … bascule sur CPU » | CUDA a échoué en route ; le job reprend seul sur CPU depuis son checkpoint. Si ça se répète, mettre `device` à `cpu` ou mettre à jour le pilote |
 | « GPU demandé mais indisponible » | `device` vaut `cuda` et le GPU est inutilisable : repasser sur `auto`, ou corriger la cause indiquée dans le message |
+
+## Deux PC (OneDrive)
+
+| Symptôme | Cause probable / solution |
+|---|---|
+| L'autre PC ne prend pas mon cours | il doit être allumé avec Amphi lancé, même niveau dans les Réglages ; attendre la synchro OneDrive et 2 min ; vérifier que `audio.flac` et `meta.json` sont bien dans le dossier du cours |
+| « pris par <PC> » qui ne bouge plus | l'autre PC est en veille : son verrou est ignoré au bout de 10 min sans signe de vie |
+| Un cours transcrit deux fois | normal si les PC étaient hors ligne : le premier fini est gardé, l'autre jeu de fichiers est supprimé |
+| Fichiers `transcript-<PC>.md` dans un cours | copies de conflit OneDrive : Amphi les résout au passage suivant (attendre 1 min, 1 h si le PC gagnant est éteint) |
+| Dossier `.amphi` dans un cours | verrous du relais : sans danger, retirés par Amphi |
 
 ## Résumé et index
 
