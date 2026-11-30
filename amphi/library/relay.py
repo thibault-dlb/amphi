@@ -56,6 +56,12 @@ MODE_LOCAL = "local"                # enregistrement fait sur ce PC (capture.wav
 MODE_RELAY = "relay"                # cours déposé par l'autre PC, repris ici
 MODE_RETRANSCRIBE = "retranscribe"  # retranscription demandée à la main (library/retranscribe.py)
 
+# Cours déposé par l'autre PC mais que celui-ci est en train de transcrire : la ligne reste
+# affichée, en attente (PAUSED_USER + ce texte), et repart toute seule si le verrou est rendu.
+STAGE_HELD = "verrouillé : pris par "
+# Reprise demandée à la main sur un cours verrouillé : on transcrit quand même (le premier fini gagne)
+STAGE_FORCED = "reprise forcée"
+
 _KINDS = (("transcript", "transcript", ".md"), ("meta", "meta", ".json"), ("resume", "resume", ".md"))
 
 
@@ -462,6 +468,7 @@ class Pending:
     target: Path
     audio: Path
     meta: RecordingMeta
+    holder: str | None = None  # autre PC qui le transcrit en ce moment (verrou vivant)
 
 
 _SIZES: dict[str, tuple[int, float]] = {}  # audio -> (taille, vu stable depuis) pour un dossier sans meta
@@ -487,7 +494,7 @@ def _candidate(
     if audio is None:
         return None
     raw = read_meta(folder)
-    if raw.get("etat") == ETAT_TRANSCRIT or foreign_claim(folder, now=now):
+    if raw.get("etat") == ETAT_TRANSCRIT:
         return None
     try:
         size, mtime = audio.stat().st_size, audio.stat().st_mtime
@@ -512,7 +519,10 @@ def _candidate(
         deposited = mtime
     if now - deposited < SETTLE_S:
         return None  # laisse au déposant le temps de poser son verrou
-    return Pending(folder, audio, _meta_for(folder, raw, niveau, matiere, langue(matiere)))
+    return Pending(
+        folder, audio, _meta_for(folder, raw, niveau, matiere, langue(matiere)),
+        holder=foreign_claim(folder, now=now),
+    )
 
 
 def pending_courses(
@@ -524,7 +534,8 @@ def pending_courses(
     *,
     now: float | None = None,
 ) -> list[Pending]:
-    """Cours du niveau déposés sur OneDrive, à transcrire, que ce PC ne connaît pas encore.
+    """Cours du niveau déposés sur OneDrive, à transcrire, que ce PC ne connaît pas encore (y
+    compris ceux qu'un autre PC transcrit déjà : `holder`, à afficher comme verrouillés).
     Résout au passage les conflits de copies et nettoie les copies d'index."""
     now = time.time() if now is None else now
     out: list[Pending] = []
@@ -567,10 +578,15 @@ def adopt(store, p: Pending, engine: dict) -> int:
         json.dumps({"audio": str(p.audio), "mode": MODE_RELAY}, ensure_ascii=False),
         encoding="utf-8",
     )
+    # verrouillé par l'autre PC : affiché, mais en attente (le worker n'y touche pas)
     rec_id = store.add(
-        p.meta, staging_dir=work, target_dir=p.target, engine=engine, status=Status.QUEUED
+        p.meta, staging_dir=work, target_dir=p.target, engine=engine,
+        status=Status.PAUSED_USER if p.holder else Status.QUEUED,
     )
-    store.update(rec_id, audio_path=str(p.audio), stage="pris en charge depuis OneDrive")
+    store.update(
+        rec_id, audio_path=str(p.audio),
+        stage=f"{STAGE_HELD}{p.holder}" if p.holder else "pris en charge depuis OneDrive",
+    )
     log.info("Cours pris en charge depuis OneDrive (%d) : %s", rec_id, p.target)
     return rec_id
 
@@ -656,9 +672,27 @@ def sync_tick(store, cfg) -> bool:
             changed = True
             continue
         holder = foreign_claim(target)
-        want = f"pris par {holder}" if holder else ""
-        if holder and rec.stage != want:
-            store.update(rec.id, stage=want)
+        held = rec.status == Status.PAUSED_USER and rec.stage.startswith(STAGE_HELD)
+        if (
+            holder
+            and job_mode(work)[0] == MODE_RELAY
+            and rec.status in (Status.QUEUED, Status.PAUSED_NO_AC)
+            and rec.checkpoint_s <= 0
+            and rec.stage != STAGE_FORCED
+        ):
+            # repris d'OneDrive, pas commencé ici, et l'autre PC le transcrit : la ligne reste
+            # affichée mais en attente
+            store.update(rec.id, status=Status.PAUSED_USER, stage=f"{STAGE_HELD}{holder}")
+            changed = True
+        elif held:
+            if holder and rec.stage != f"{STAGE_HELD}{holder}":
+                store.update(rec.id, stage=f"{STAGE_HELD}{holder}")
+                changed = True
+            elif not holder:  # verrou rendu (pause, batterie, fermeture) ou périmé : on prend le relais
+                store.update(rec.id, status=Status.QUEUED, stage="")
+                changed = True
+        elif holder and rec.stage != f"pris par {holder}":
+            store.update(rec.id, stage=f"pris par {holder}")
             changed = True
         elif not holder and rec.stage.startswith("pris par "):
             store.update(rec.id, stage="")

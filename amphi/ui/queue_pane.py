@@ -118,7 +118,9 @@ class QueueItem(QFrame):
             Status.TRANSCRIBING: r.stage or "Transcription…",
             Status.PAUSED_NO_AC: "En pause — laptop sur batterie",
             Status.PAUSED_USER: (
-                f"En pause — {r.stage}" if r.stage else "En pause"
+                f"🔒 {r.stage[0].upper()}{r.stage[1:]} · reprise automatique si le verrou est rendu"
+                if r.stage.startswith("verrouillé : pris par ")
+                else f"En pause — {r.stage}" if r.stage else "En pause"
             ),
             Status.TRANSCRIBED: "Transcript prêt — résumé à suivre",
             Status.SUMMARIZING: _gemini_label("Résumé Gemini", r),
@@ -165,7 +167,10 @@ class QueueItem(QFrame):
         if r.status in Status.PAUSABLE:
             self._btn("⏸  Pause", lambda: self.pause.emit(r.id))
         elif r.status == Status.PAUSED_USER:
-            self._btn("▶  Reprendre", lambda: self.resume.emit(r.id))
+            held = r.stage.startswith("verrouillé : pris par ")
+            self._btn(
+                "▶  Transcrire aussi ici" if held else "▶  Reprendre", lambda: self.resume.emit(r.id)
+            )
         self._buttons.addStretch(1)
 
     def update_from(self, rec: Recording) -> None:

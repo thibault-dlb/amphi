@@ -153,8 +153,11 @@ Règles :
   parents, date et titre = nom du dossier, langue = celle du dernier cours de la matière).
 - Le verrou est **rendu** sur pause manuelle, pause batterie et fermeture d'Amphi ; gardé pendant
   une capture. Sans signe de vie depuis 10 min (veille, plantage) il est ignoré.
-- Reprendre un cours que l'autre PC transcrit est permis : **le premier fini gagne**, l'autre
-  voit le transcript arriver, s'arrête et jette son travail.
+- Un cours que l'autre PC transcrit déjà **reste affiché** dans la file, en attente :
+  « 🔒 Verrouillé : pris par <PC> ». Il repart tout seul sur ce PC si le verrou est rendu (pause,
+  batterie, fermeture) ou périmé.
+- **▶ Transcrire aussi ici** force la reprise malgré le verrou : **le premier fini gagne**, l'autre
+  voit le transcript arriver, s'arrête et jette son travail (« terminé par <PC> »).
 - Hors ligne, les deux PC peuvent finir : OneDrive crée des copies de conflit
   (`transcript-<PC>.md`, `meta-<PC>.json`, `resume-<PC>.md`). Amphi garde le jeu du premier fini
   (`finished_at`) et supprime l'autre. Le gagnant tranche ; au bout d'1 h, n'importe quel PC.

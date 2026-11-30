@@ -74,5 +74,48 @@ check("tick : ligne QUEUED en mode relay", len(adopted) == 1 and adopted[0].stat
       and relay.job_mode(Path(adopted[0].staging_dir))[0] == relay.MODE_RELAY)
 check("tick : pas d'adoption en double", relay.sync_tick(store, cfg) in (True, False)
       and len([x for x in store.all() if x.target_dir and Path(x.target_dir) == d2]) == 1)
+# --- cours verrouillé par A : B l'affiche quand même, « verrouillé » -------------------------
+as_pc("A")
+d3 = rec_root / "2026-12-03_Verrouille"; d3.mkdir()
+(d3 / "audio.flac").write_bytes(b"x" * 4000)
+(d3 / "meta.json").write_text(json.dumps({"titre": "Verrouille", "matiere": "Maths", "niveau": "B3", "date": "2026-12-03",
+                                           "etat": "a_transcrire", "audio_bytes": 4000, "deposited_at": time.time() - 600}))
+relay.claim(d3)                                    # A transcrit : verrou vivant
+as_pc("B")
+relay.sync_tick(store, cfg)
+
+
+def rows_of(d):
+    return [x for x in store.all() if x.target_dir and Path(x.target_dir) == d]
+
+
+r3 = rows_of(d3)
+check("B affiche un cours verrouillé par A", len(r3) == 1)
+check("verrouillé : en attente « verrouillé : pris par A »",
+      len(r3) == 1 and r3[0].status == Status.PAUSED_USER and r3[0].stage == relay.STAGE_HELD + "A")
+check("verrouillé : le worker n'y touche pas", r3[0].status not in Status.ACTIONABLE)
+relay.sync_tick(store, cfg)
+check("verrouillé : pas de doublon au passage suivant", len(rows_of(d3)) == 1)
+
+as_pc("A"); relay.release(d3); as_pc("B")          # A met en pause : verrou rendu
+relay.sync_tick(store, cfg)
+r3 = rows_of(d3)[0]
+check("verrou rendu : B prend le relais (en attente de transcription)", r3.status == Status.QUEUED and r3.stage == "")
+
+as_pc("A"); relay.claim(d3); as_pc("B")            # A reprend : de nouveau verrouillé
+relay.sync_tick(store, cfg)
+check("verrouillé de nouveau avant le départ du worker", rows_of(d3)[0].status == Status.PAUSED_USER)
+store.update(rows_of(d3)[0].id, status=Status.QUEUED, stage=relay.STAGE_FORCED)   # « Transcrire aussi ici »
+relay.sync_tick(store, cfg)
+check("reprise forcée : la ligne n'est pas remise en attente", rows_of(d3)[0].status == Status.QUEUED)
+
+as_pc("A")                                          # A finit en premier
+(d3 / "meta.json").write_text(json.dumps({"finished_by": "A", "finished_at": time.time(), "etat": "transcrit"}))
+(d3 / "transcript.md").write_text("transcript de A")
+as_pc("B")
+relay.sync_tick(store, cfg)
+r3 = rows_of(d3)[0]
+check("A a fini : la ligne de B passe à « terminé par A »", r3.status == Status.DONE and r3.stage == "terminé par A")
+
 print("\nRESULTAT :", "tout est OK" if not fails else f"{len(fails)} échec(s) : {fails}")
 sys.exit(1 if fails else 0)
