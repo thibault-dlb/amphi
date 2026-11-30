@@ -77,6 +77,8 @@ class RecordingResult:
     duration_s: float
     sample_rate: int
     markers: list[Marker] = field(default_factory=list)
+    # matière / titre / langue saisis pendant la capture (vide = pas renseigné)
+    info: dict = field(default_factory=dict)
 
 
 class RecorderState:
@@ -113,6 +115,7 @@ class Recorder(QObject):
         self._last_peak = 0.0
         self._status_flags = ""
         self._markers: list[Marker] = []
+        self._info: dict = {}
         self._staging_dir: Path | None = None
         self._started_at = 0.0
         self._last_sidecar = 0.0
@@ -139,6 +142,19 @@ class Recorder(QObject):
     @property
     def markers(self) -> list[Marker]:
         return list(self._markers)
+
+    @property
+    def info(self) -> dict:
+        return dict(self._info)
+
+    def set_info(self, **fields: str) -> None:
+        """Matière, titre, langue du cours : écrits dans le sidecar, donc retrouvés après un
+        crash ou une reprise, et fournis dans le RecordingResult à l'arrêt."""
+        new = {k: v for k, v in fields.items() if v is not None}
+        if new == {k: self._info.get(k) for k in new}:
+            return
+        self._info.update(new)
+        self._write_sidecar(force=True)
 
     @property
     def spec(self) -> CaptureSpec:
@@ -248,6 +264,7 @@ class Recorder(QObject):
         self._captured_frames = 0
         self._written_frames = 0
         self._markers = []
+        self._info = {}
         self._begin_capture(spec)
 
         self._write_sidecar()
@@ -291,6 +308,7 @@ class Recorder(QObject):
         self._captured_frames = int(round(float(side.get("captured_seconds", 0.0)) * self._sr))
         self._written_frames = self._captured_frames
         self._markers = [Marker(**m) for m in side.get("markers", [])]
+        self._info = dict(side.get("info") or {})
         self._paused = True  # on reprend là où l'utilisateur avait mis en pause
 
         self._begin_capture(spec)
@@ -399,6 +417,7 @@ class Recorder(QObject):
             duration_s=round(duration, 2),
             sample_rate=self._sr,
             markers=list(self._markers),
+            info=dict(self._info),
         )
         self._write_sidecar(force=True, stopped=True, duration=duration)
         if self._silence_flagged:
@@ -553,6 +572,7 @@ class Recorder(QObject):
             "status_flags": self._status_flags,
             "wav": CAPTURE_WAV,
             "capture": self._spec.to_json(),
+            "info": dict(self._info),
             "markers": [
                 {"offset_s": m.offset_s, "label": m.label, "note": m.note} for m in self._markers
             ],

@@ -6,13 +6,15 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -40,11 +42,17 @@ class RecorderPane(QFrame):
     silence_alert = Signal(bool)          # relayé à la fenêtre (notification tray)
     glitch_alert = Signal(int)            # coupures audio (buffer overflow)
 
-    def __init__(self, cfg: Config, parent=None) -> None:
+    def __init__(self, cfg: Config, store=None, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
         self.cfg = cfg
+        self.store = store          # pour proposer la langue du dernier cours de la matière
         self.recorder = Recorder(self)
+        self._lang_touched = False  # langue choisie à la main : on ne la change plus toute seule
+        self._info_timer = QTimer(self)  # regroupe les frappes avant d'écrire dans le sidecar
+        self._info_timer.setSingleShot(True)
+        self._info_timer.setInterval(600)
+        self._info_timer.timeout.connect(self._push_info)
 
         self._build()
         self._wire()
@@ -117,6 +125,35 @@ class RecorderPane(QFrame):
         src.addWidget(self._choose_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(src)
 
+        # Le cours : matière, titre et langue se renseignent avant ou pendant la capture.
+        # Matière renseignée => classement automatique à l'arrêt (cf. MainWindow).
+        self._matiere = QComboBox()
+        self._matiere.setEditable(True)
+        self._matiere.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._matiere.addItems(self.cfg.matieres)
+        self._matiere.setCurrentText("")
+        self._matiere.lineEdit().setPlaceholderText("Matière")
+        self._matiere.setToolTip("Matière du cours — peut se renseigner pendant l'enregistrement")
+        root.addWidget(self._matiere)
+
+        self._titre = QLineEdit()
+        self._titre.setPlaceholderText("Titre du cours (facultatif)")
+        root.addWidget(self._titre)
+
+        lang = QHBoxLayout()
+        lang.setSpacing(4)
+        self._lang_group = QButtonGroup(self)
+        for key, text in (("fr", "Français"), ("en", "Anglais")):
+            b = QPushButton(text)
+            b.setObjectName("Seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setProperty("langue", key)
+            self._lang_group.addButton(b)
+            lang.addWidget(b)
+            b.setChecked(key == ("en" if self.cfg.default_langue == "en" else "fr"))
+        root.addLayout(lang)
+
         root.addStretch(1)
 
         self._record_btn = QPushButton("●  Enregistrer")
@@ -153,6 +190,10 @@ class RecorderPane(QFrame):
         self._record_btn.clicked.connect(self._on_record_clicked)
         self._pause_btn.clicked.connect(self.recorder.toggle_pause)
         self._marker_btn.clicked.connect(self._on_marker)
+
+        self._matiere.currentTextChanged.connect(self._on_matiere_changed)
+        self._titre.textChanged.connect(lambda _t: self._info_timer.start())
+        self._lang_group.buttonClicked.connect(self._on_lang_clicked)
 
         self._sc_marker = QShortcut(QKeySequence("Ctrl+M"), self)
         self._sc_marker.activated.connect(self._on_marker)
@@ -249,16 +290,82 @@ class RecorderPane(QFrame):
             QMessageBox.critical(self, "Enregistrement", f"Démarrage impossible :\n{exc}")
             return
         self.refresh_source_label(spec)
+        self._push_info()  # ce qui a été saisi avant le départ part dans le sidecar
         self.recording_started.emit()
 
     def _stop(self) -> None:
+        self._info_timer.stop()
+        self._push_info()  # dernière frappe comprise
         try:
             result: RecordingResult = self.recorder.stop()
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Enregistrement", f"Arrêt impossible :\n{exc}")
             return
         self._vu.reset()
+        # champs vidés AVANT d'émettre : « Reprendre l'enregistrement » les restaure depuis le
+        # sidecar, et le cours suivant ne doit pas hériter de cette matière
+        self._reset_info_fields()
         self.recording_finished.emit(result)
+
+    # -- matière / titre / langue du cours ------------------------------------
+    def current_info(self) -> dict:
+        b = self._lang_group.checkedButton()
+        return {
+            "matiere": self._matiere.currentText().strip(),
+            "titre": self._titre.text().strip(),
+            "langue": b.property("langue") if b is not None else "fr",
+        }
+
+    def _push_info(self) -> None:
+        if self.recorder.state in (RecorderState.RECORDING, RecorderState.PAUSED):
+            self.recorder.set_info(**self.current_info())
+
+    def _set_langue(self, langue: str) -> None:
+        for b in self._lang_group.buttons():
+            b.setChecked(b.property("langue") == langue)
+
+    def _on_lang_clicked(self, _button) -> None:
+        self._lang_touched = True
+        self._info_timer.start()
+
+    def _on_matiere_changed(self, text: str) -> None:
+        self._info_timer.start()
+        if self._lang_touched or not text.strip() or self.store is None:
+            return
+        langue = self.store.last_langue(text)  # langue du dernier cours de cette matière
+        if langue in ("fr", "en"):
+            self._set_langue(langue)
+
+    def _reset_info_fields(self) -> None:
+        for w in (self._matiere, self._titre):
+            w.blockSignals(True)
+        self._matiere.setCurrentText("")
+        self._titre.clear()
+        for w in (self._matiere, self._titre):
+            w.blockSignals(False)
+        self._lang_touched = False
+        self._set_langue("en" if self.cfg.default_langue == "en" else "fr")
+
+    def _restore_info(self, info: dict) -> None:
+        """Remet dans les champs ce qui avait été saisi (reprise d'un enregistrement)."""
+        for w in (self._matiere, self._titre):
+            w.blockSignals(True)
+        self._matiere.setCurrentText(str(info.get("matiere") or ""))
+        self._titre.setText(str(info.get("titre") or ""))
+        for w in (self._matiere, self._titre):
+            w.blockSignals(False)
+        if info.get("langue") in ("fr", "en"):
+            self._set_langue(info["langue"])
+            self._lang_touched = True
+
+    def refresh_matieres(self) -> None:
+        """Après les Réglages : liste de matières à jour, saisie en cours conservée."""
+        current = self._matiere.currentText()
+        self._matiere.blockSignals(True)
+        self._matiere.clear()
+        self._matiere.addItems(self.cfg.matieres)
+        self._matiere.setCurrentText(current)
+        self._matiere.blockSignals(False)
 
     def resume_recording(self, staging_dir) -> bool:
         """Reprend un enregistrement suspendu (session précédente), avec les mêmes sources
@@ -282,16 +389,20 @@ class RecorderPane(QFrame):
             QMessageBox.critical(self, "Reprendre", f"Reprise impossible :\n{exc}")
             return False
         self.refresh_source_label(spec)
+        self._restore_info(self.recorder.info)
         self.recording_started.emit()
         return True
 
     def suspend(self):
         """Ferme le fichier mais garde l'enregistrement reprenable. Renvoie le staging."""
+        self._info_timer.stop()
+        self._push_info()
         try:
             path = self.recorder.suspend()
         except Exception:  # noqa: BLE001
             return None
         self._vu.reset()
+        self._reset_info_fields()  # restaurés depuis le sidecar à la reprise
         return path
 
     def _on_marker(self) -> None:
