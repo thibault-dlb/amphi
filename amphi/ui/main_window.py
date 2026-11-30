@@ -871,7 +871,13 @@ class MainWindow(QMainWindow):
         rec = self.store.get(rec_id)
         if not rec or rec.status != Status.PAUSED_USER:
             return
-        self.store.update(rec_id, status=Status.QUEUED, error="")
+        from ..library import relay
+
+        if rec.stage.startswith(relay.STAGE_HELD):
+            # cours verrouillé par l'autre PC : reprise voulue, on transcrit aussi (premier fini gagne)
+            self.store.update(rec_id, status=Status.QUEUED, error="", stage=relay.STAGE_FORCED)
+        else:
+            self.store.update(rec_id, status=Status.QUEUED, error="")
         log.info("Transcription %d reprise.", rec_id)
         self.queue_pane.refresh()
         self.ensure_worker()

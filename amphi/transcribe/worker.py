@@ -514,6 +514,7 @@ def _process(
             mode == relay.MODE_RELAY
             and job.status in (Status.QUEUED, Status.PAUSED_NO_AC)
             and job.checkpoint_s <= 0
+            and job.stage != relay.STAGE_FORCED  # « Transcrire aussi ici » : on y va malgré le verrou
         ):
             holder = relay.foreign_claim(target)
             if holder:

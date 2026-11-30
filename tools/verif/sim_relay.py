@@ -46,8 +46,9 @@ relay.claim(target)
 as_pc("B")
 check("B voit le verrou de A", relay.foreign_claim(target) == "A")
 now = time.time() + 300
-check("B ne prend pas un cours verrouillé",
-      relay.pending_courses(root, "B3", "Enregistrements", set(), langue, now=now) == [])
+pl = relay.pending_courses(root, "B3", "Enregistrements", set(), langue, now=now)
+check("cours verrouillé par A : B le voit, avec son porteur (affiché « verrouillé »)",
+      len(pl) == 1 and pl[0].holder == "A")
 as_pc("A")
 check("A ne voit pas son propre verrou", relay.foreign_claim(target) is None)
 relay.release(target)

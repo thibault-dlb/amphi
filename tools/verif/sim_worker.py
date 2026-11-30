@@ -55,6 +55,12 @@ def wav(p, seconds=8):
 
 
 tmp = Path(tempfile.mkdtemp(prefix="amphi_simw_"))
+# drapeaux du worker dans un dossier temporaire : le résultat ne dépend pas de l'état d'Amphi
+# (un .worker.stop ou un .recording resté dans le dépôt arrêterait le faux moteur)
+FLAGS = tmp / "flags"; FLAGS.mkdir()
+worker.WORKER_STOP_FLAG = FLAGS / ".worker.stop"
+worker.RECORDING_FLAG = FLAGS / ".recording"
+worker.FORCE_BATTERY_FLAG = FLAGS / ".force_battery"
 store = Store(tmp / "t.db")
 cfg = Config()
 cfg.engine.normalize_speech = False
@@ -200,6 +206,24 @@ worker._superseded(store, store.get(rid11), "A")
 check("résumé supplanté : le verrou du cours en cours est conservé", relay._lock_path(target10).exists())
 check("résumé supplanté : la ligne passe à « terminé par A »", store.get(rid11).stage == "terminé par A")
 relay.release(target10)
+
+# --- reprise forcée (« Transcrire aussi ici ») d'un cours verrouillé par A : B transcrit quand même ---
+as_pc("A")
+rid12, target12, work12 = new_local("2026-12-01_H")
+relay.deposit(target12, work12 / "capture.wav", meta, "flac")
+store.delete(rid12)
+relay.claim(target12)                                # A transcrit
+as_pc("B")
+p12 = [x for x in relay.pending_courses(tmp / "Cours", "B3", "Enregistrements", set(), lambda m: "fr", now=time.time() + 300) if x.target == target12]
+check("verrouillé : détecté avec son porteur", len(p12) == 1 and p12[0].holder == "A")
+rid13 = relay.adopt(store, p12[0], {})
+check("verrouillé : adopté en attente", store.get(rid13).status == Status.PAUSED_USER
+      and store.get(rid13).stage == relay.STAGE_HELD + "A")
+store.update(rid13, status=Status.QUEUED, stage=relay.STAGE_FORCED)
+worker._process(store.get(rid13), cfg, store, FakeEngine())
+check("reprise forcée : B livre son transcript malgré le verrou de A",
+      (target12 / "transcript.md").is_file() and relay.read_meta(target12).get("finished_by") == "B")
+as_pc("A"); relay.release(target12)
 
 print("\nRESULTAT :", "tout est OK" if not fails else f"{len(fails)} échec(s) : {fails}")
 sys.exit(1 if fails else 0)
