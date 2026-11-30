@@ -354,7 +354,7 @@ def _finalize(job: Recording, cfg: Config, store: Store, work: Path, target: Pat
     relay.stamp_finished(payload, relay.read_meta(target))  # qui a fini, quand
     # meta.json AVANT transcript.md : dès que le transcript existe, on sait déjà qui l'a signé
     relay.write_json(target / "meta.json", payload)
-    shutil.copy2(work / "transcript.md", transcript_target)
+    relay.copy_atomic(work / "transcript.md", transcript_target)
     if mode == relay.MODE_RETRANSCRIBE:
         # l'ancien résumé décrit l'ancien transcript : il est remplacé (Gemini le refait,
         # puis l'index — merge_course écarte les anciens passages de ce cours)
@@ -508,7 +508,13 @@ def _process(
         by = relay.finished_elsewhere(target)
         if by:
             raise Superseded(by)  # l'autre PC a déjà livré : rien à faire
-        if mode == relay.MODE_RELAY and job.status == Status.QUEUED and job.checkpoint_s <= 0:
+        # pas commencé ici : en attente, ou en pause batterie (cours repris sur batterie, puis
+        # verrouillé par l'autre PC pendant qu'on attendait le secteur)
+        if (
+            mode == relay.MODE_RELAY
+            and job.status in (Status.QUEUED, Status.PAUSED_NO_AC)
+            and job.checkpoint_s <= 0
+        ):
             holder = relay.foreign_claim(target)
             if holder:
                 raise TakenElsewhere(holder)  # pas commencé ici, l'autre PC s'en occupe
@@ -539,7 +545,8 @@ def _superseded(store: Store, job: Recording, by: str) -> None:
     """Un autre PC a livré le transcript avant nous (premier fini gagne) : on garde le sien,
     on jette notre travail."""
     safe = relay.mark_superseded(store, job, by)
-    relay.release_all()
+    if job.target_dir:  # PAS release_all : ce thread peut être celui d'un résumé, pendant que le
+        relay.release(Path(job.target_dir))  # thread principal transcrit (et verrouille) un autre cours
     # l'audio de notre propre enregistrement n'est jeté que s'il est bien sur OneDrive
     if safe:
         _cleanup(store, job.id, _staging_of(job))
@@ -637,6 +644,7 @@ def run(idle_exit: float = IDLE_EXIT_S, once: bool = False) -> int:
 
     _lower_priority()
     log.info("Worker démarré (pid %d).", os.getpid())
+    stop_heartbeat = relay.start_heartbeat_thread()
     store = Store()
     _sweep_done_staging(store)
     engine: WhisperEngine | None = None
@@ -732,6 +740,7 @@ def run(idle_exit: float = IDLE_EXIT_S, once: bool = False) -> int:
             if once:
                 break
     finally:
+        stop_heartbeat.set()
         relay.release_all()  # d'abord : l'autre PC peut reprendre sans attendre la fin d'un résumé
         # on laisse le résumé en cours se terminer (transcript déjà livré de toute
         # façon) ; ceux encore en file d'attente du pool sont annulés.

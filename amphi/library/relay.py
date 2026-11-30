@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -108,6 +109,22 @@ def find_audio(target: Path) -> Path | None:
     return None
 
 
+def copy_atomic(src: Path, dst: Path) -> None:
+    """Copie `src` vers `dst` sans jamais laisser de fichier tronqué sous le nom final (un crash
+    en cours de copie laisserait sinon un transcript incomplet, pris pour livré par les deux PC)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part = dst.with_name(dst.name + ".part")
+    shutil.copy2(src, part)
+    for i in range(5):
+        try:
+            os.replace(part, dst)
+            return
+        except PermissionError:  # OneDrive tient le fichier un instant
+            if i == 4:
+                raise
+            time.sleep(0.5 * (i + 1))
+
+
 def _move(src: Path, dst: Path) -> None:
     """Déplace `src` vers `dst` sans jamais laisser de fichier partiel sous le nom final."""
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -127,6 +144,10 @@ def _move(src: Path, dst: Path) -> None:
 # --------------------------------------------------------------------------- #
 # cible -> (dernier battement monotonic, début de la prise en charge)
 _CLAIMED: dict[str, tuple[float, float]] = {}
+# claim / heartbeat / release sont appelés par le thread principal du worker, par ses threads de
+# résumé et par le thread de battement : sans verrou, un battement tardif recréerait un verrou
+# qu'un release vient de rendre
+_MUTEX = threading.RLock()
 
 
 def _lock_path(target: Path, pc: str | None = None) -> Path:
@@ -143,38 +164,63 @@ def _write_lock(target: Path, started: float) -> None:
 
 def claim(target: Path) -> None:
     """Pose (ou renouvelle) le verrou de ce PC sur le cours."""
-    try:
-        started = _CLAIMED.get(str(target), (0.0, time.time()))[1]
-        _write_lock(target, started)
-    except OSError:
-        log.warning("Verrou impossible sur %s", target, exc_info=True)
+    with _MUTEX:
+        try:
+            started = _CLAIMED.get(str(target), (0.0, time.time()))[1]
+            _write_lock(target, started)
+        except OSError:
+            log.warning("Verrou impossible sur %s", target, exc_info=True)
 
 
 def heartbeat(target: Path) -> None:
     """Rafraîchit le verrou s'il est à nous et vieux de plus de HEARTBEAT_S (appel peu coûteux)."""
-    cur = _CLAIMED.get(str(target))
-    if cur is None or time.monotonic() - cur[0] < HEARTBEAT_S:
-        return
-    claim(target)
+    with _MUTEX:
+        cur = _CLAIMED.get(str(target))
+        if cur is None or time.monotonic() - cur[0] < HEARTBEAT_S:
+            return
+        claim(target)
 
 
 def heartbeat_all() -> None:
-    for t in list(_CLAIMED):
-        heartbeat(Path(t))
+    with _MUTEX:
+        for t in list(_CLAIMED):
+            heartbeat(Path(t))
+
+
+def start_heartbeat_thread(period_s: float = 60.0) -> threading.Event:
+    """Rafraîchit en tâche de fond les verrous tenus par ce processus.
+
+    Sans lui, le verrou n'est rafraîchi qu'à chaque segment transcrit : un premier chargement du
+    modèle (téléchargement) ou un long silence avant le premier segment le laisserait vieillir
+    au-delà de LOCK_STALE_S, et l'autre PC reprendrait le cours. Renvoie l'événement à
+    déclencher (`.set()`) pour arrêter le thread."""
+    stop = threading.Event()
+
+    def _loop() -> None:
+        while not stop.wait(period_s):
+            try:
+                heartbeat_all()
+            except Exception:  # noqa: BLE001
+                log.debug("Battement des verrous", exc_info=True)
+
+    threading.Thread(target=_loop, name="amphi-relay-heartbeat", daemon=True).start()
+    return stop
 
 
 def release(target: Path) -> None:
     """Rend le verrou : l'autre PC peut prendre le cours."""
-    _CLAIMED.pop(str(target), None)
-    try:
-        _lock_path(target).unlink(missing_ok=True)
-    except OSError:
-        log.debug("Verrou non retiré sur %s", target, exc_info=True)
+    with _MUTEX:
+        _CLAIMED.pop(str(target), None)
+        try:
+            _lock_path(target).unlink(missing_ok=True)
+        except OSError:
+            log.debug("Verrou non retiré sur %s", target, exc_info=True)
 
 
 def release_all() -> None:
-    for t in list(_CLAIMED):
-        release(Path(t))
+    with _MUTEX:
+        for t in list(_CLAIMED):
+            release(Path(t))
 
 
 def foreign_claim(target: Path, *, now: float | None = None) -> str | None:

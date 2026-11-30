@@ -151,5 +151,29 @@ check("audio incomplet : ignoré", not [x for x in relay.pending_courses(root, "
 relay.pending_courses(root, "B3", "Enregistrements", set(), langue)
 check("copies d'index supprimées", not (rec.parent / "INDEX-A.md").exists() and not (rec / "index_themes-A.json").exists())
 
+# 11. copie atomique : jamais de .part restant, contenu identique
+src = tmp / "src.md"; src.write_text("contenu du transcript")
+dst = target / "copie.md"
+relay.copy_atomic(src, dst)
+check("copie atomique : contenu copié, pas de .part", dst.read_text() == "contenu du transcript"
+      and not list(target.glob("*.part")))
+
+# 12. battement en tâche de fond : le verrou reste vivant, et un verrou rendu n'est jamais recréé
+as_pc("A")
+old_hb = relay.HEARTBEAT_S
+relay.HEARTBEAT_S = 0.0
+d4 = rec / "2026-12-04_Battement"; d4.mkdir()
+relay.claim(d4)
+first = json.loads(relay._lock_path(d4).read_text())["heartbeat"]
+stop = relay.start_heartbeat_thread(period_s=0.05)
+time.sleep(0.4)
+second = json.loads(relay._lock_path(d4).read_text())["heartbeat"]
+check("battement : le verrou est rafraîchi sans segment", second > first)
+relay.release(d4)
+time.sleep(0.3)
+check("battement : un verrou rendu n'est pas recréé", not relay._lock_path(d4).exists())
+stop.set()
+relay.HEARTBEAT_S = old_hb
+
 print("\nRESULTAT :", "tout est OK" if not fails else f"{len(fails)} échec(s) : {fails}")
 sys.exit(1 if fails else 0)
