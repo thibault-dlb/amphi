@@ -58,6 +58,7 @@ tmp = Path(tempfile.mkdtemp(prefix="amphi_simw_"))
 store = Store(tmp / "t.db")
 cfg = Config()
 cfg.engine.normalize_speech = False
+cfg.ac_only = False  # le résultat ne doit pas dépendre du secteur / de la batterie du PC
 meta = RecordingMeta(titre="Cours", matiere="Maths", niveau="B3", date="2026-12-01", duree_s=8.0)
 
 
@@ -166,6 +167,39 @@ rid7 = store.add(meta, staging_dir=work7, target_dir=target7, engine={})
 worker._process(store.get(rid7), cfg, store, FakeEngine())
 check("retranscription : livrée malgré un transcript signé B", relay.read_meta(target7).get("finished_by") == "A")
 check("retranscription : pas de verrou posé", not list((target7 / ".amphi").glob("verrou-*.json")))
+
+# --- cours repris sur batterie (PAUSED_NO_AC) puis verrouillé par l'autre PC -----------------
+as_pc("A")
+rid8, target8, work8 = new_local("2026-12-01_E")
+relay.deposit(target8, work8 / "capture.wav", meta, "flac")
+store.delete(rid8)
+as_pc("B")
+p8 = [x for x in relay.pending_courses(tmp / "Cours", "B3", "Enregistrements", set(), lambda m: "fr", now=time.time() + 600) if x.target == target8]
+rid9 = relay.adopt(store, p8[0], {})
+store.set_status(rid9, Status.PAUSED_NO_AC)  # le worker l'a mis en pause : sur batterie
+as_pc("A"); relay.claim(target8)             # A rebranche et verrouille
+as_pc("B")
+try:
+    worker._process(store.get(rid9), cfg, store, FakeEngine())
+    check("pause batterie : cours verrouillé -> TakenElsewhere", False)
+except worker.TakenElsewhere as e:
+    check("pause batterie : cours verrouillé -> TakenElsewhere (par A)", e.by == "A")
+as_pc("A"); relay.release(target8)
+
+# --- un résumé supplanté ne rend pas le verrou du cours en cours de transcription ---------
+as_pc("B")
+rid10, target10, work10 = new_local("2026-12-01_F")   # cours que B transcrit (verrou tenu)
+relay.claim(target10)
+rid11, target11, work11 = new_local("2026-12-01_G")   # autre cours, dont A a livré le transcript
+relay.deposit(target11, work11 / "capture.wav", meta, "flac")
+as_pc("A")
+(target11 / "meta.json").write_text(json.dumps({"finished_by": "A", "finished_at": time.time(), "etat": "transcrit"}))
+(target11 / "transcript.md").write_text("transcript de A")
+as_pc("B")
+worker._superseded(store, store.get(rid11), "A")
+check("résumé supplanté : le verrou du cours en cours est conservé", relay._lock_path(target10).exists())
+check("résumé supplanté : la ligne passe à « terminé par A »", store.get(rid11).stage == "terminé par A")
+relay.release(target10)
 
 print("\nRESULTAT :", "tout est OK" if not fails else f"{len(fails)} échec(s) : {fails}")
 sys.exit(1 if fails else 0)
