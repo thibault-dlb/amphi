@@ -72,6 +72,8 @@ class MainWindow(QMainWindow):
         self._sleep_held = False
         self._glitch_seen = False
         self._sync_task = None
+        self._relay_task = None
+        self._relay_busy = False
         self._repartir_tailles = False   # tailles par défaut à appliquer au premier redimensionnement
 
         self.setWindowTitle("Amphi")
@@ -96,6 +98,12 @@ class MainWindow(QMainWindow):
         self._housekeeping.setInterval(5000)
         self._housekeeping.timeout.connect(self._tick)
         self._housekeeping.start()
+        # relais OneDrive : dépôt des enregistrements, prise en charge des cours de l'autre PC
+        self._relay_timer = QTimer(self)
+        self._relay_timer.setInterval(60_000)
+        self._relay_timer.timeout.connect(self._relay_tick)
+        self._relay_timer.start()
+        QTimer.singleShot(3000, self._relay_tick)
         if self.store.pending_exists():
             self.ensure_worker()
         if self.cfg.moodle.enabled and self.cfg.moodle.sync_on_startup:
@@ -566,6 +574,36 @@ class MainWindow(QMainWindow):
         log.info("Enregistrement %d mis en file → %s", rec_id, target)
         self.queue_pane.refresh()
         self.ensure_worker()
+        self._relay_tick()  # dépose tout de suite l'audio sur OneDrive pour l'autre PC
+
+    def _relay_tick(self) -> None:
+        """Relais OneDrive (library/relay.py), hors thread UI : dépôt de l'audio, cours
+        déposés par l'autre PC, « pris par / terminé par <PC> »."""
+        if self._relay_busy:
+            return
+        from ..library import relay
+
+        self._relay_busy = True
+        cfg = self.cfg
+
+        def work() -> bool:
+            store = Store()  # connexion propre : celle de l'UI n'est pas partageable entre threads
+            try:
+                return relay.sync_tick(store, cfg)
+            finally:
+                store.close()
+
+        def done(changed: bool) -> None:
+            self._relay_busy = False
+            if changed:
+                self.queue_pane.refresh()
+                self.ensure_worker()
+
+        def failed(msg: str) -> None:
+            self._relay_busy = False
+            log.warning("Relais OneDrive : %s", msg)
+
+        self._relay_task = run_async(work, done, failed, parent=self)
 
     # ------------------------------------------------------------- worker
     def is_worker_running(self) -> bool:
