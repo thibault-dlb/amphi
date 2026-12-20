@@ -31,7 +31,8 @@ $PY $D plan                                  # 2. rapport, aucune écriture
    - `NOUVEAUX` — fichier Moodle absent en local, avec la destination proposée et la raison.
      Vérifier la destination avec les conventions du dossier des cours (`CLAUDE.md` à sa
      racine) : `Cours/`, `TP/TPn/`, `TD/TDn/` (TP ou TD = **libellé Moodle Paris**), `Projet/`,
-     `DM/` ; « Bases des données avancées » a un `TP/` à plat. Une destination « à répartir »
+     `DM/` ; « Bases des données avancées » a un `TP/` à plat. Un module « TP » sans numéro est
+     proposé dans le TP suivant (`TP/TP<n+1>/`) quand des `TP<n>/` existent. Une destination « à répartir »
      ou `À classer/` demande une décision : regarder le contenu du fichier (texte des
      `.pptx`/`.docx` = XML dans le zip) ou demander à l'utilisateur.
    - `MANQUANTS EN LOCAL` — enregistré mais supprimé/déplacé en local : `apply` le

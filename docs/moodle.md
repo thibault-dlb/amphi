@@ -121,7 +121,9 @@ Fourni dans `.claude/skills/maj-moodle/` (`SKILL.md` + `driver.py`). Pour le lan
 n'importe quel dossier, copier ce dossier dans `%USERPROFILE%\.claude\skills\maj-moodle\`.
 
 Rangement dans le dossier de la matière : `Cours/`, `TP/TPn/`, `TD/TDn/` (numéro pris du
-libellé Moodle Paris), `Projet/`, `DM/`, sinon `À classer/`. Un registre `.moodle_sync.json` à
+libellé Moodle Paris), `Projet/`, `DM/`, sinon `À classer/`. Un module « TP » sans numéro va dans
+le TP suivant (`TP/TP<n+1>/`, `n` = plus grand `TP<n>/` existant) ; sans aucun `TP<n>/`, il reste
+« à répartir ». Un registre `.moodle_sync.json` à
 la racine du dossier des cours garde, pour chaque fichier Moodle, son chemin local, sa taille,
 sa date et son SHA-1.
 
