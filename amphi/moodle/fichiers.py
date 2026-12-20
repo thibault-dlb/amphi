@@ -128,12 +128,27 @@ def dossier_tp_plat(dossier_matiere: Path | None) -> bool:
     return a_des_fichiers and not a_des_sous_numerotes
 
 
+def prochain_numero_tp(dossier_matiere: Path | None) -> int | None:
+    """Numéro du prochain TP (plus grand TP<n>/ existant + 1), ou None s'il n'y a aucun
+    sous-dossier TP<n>/ dans le dossier TP/ de la matière."""
+    if dossier_matiere is None or not dossier_matiere.is_dir():
+        return None
+    tp = next((p for p in dossier_matiere.iterdir()
+               if p.is_dir() and p.name.casefold() == "tp"), None)
+    if tp is None:
+        return None
+    numeros = [int(p.name[2:]) for p in tp.iterdir()
+               if p.is_dir() and _DOSSIER_TP_NUMEROTE.fullmatch(p.name)]
+    return max(numeros) + 1 if numeros else None
+
+
 def suggerer_destination(section: str, module: str, nom_fichier: str,
                          dossier_matiere: Path | None) -> tuple[str, str, bool]:
     """Renvoie (dossier relatif à la matière « TP/TP3/ », raison, à_répartir).
 
-    Ordre : numéro TP/TD (module puis nom), TP/TD sans numéro, projet, DM,
-    annales/examens, cours, sinon « À classer/ »."""
+    Ordre : numéro TP/TD (module puis nom), TP/TD sans numéro (un TP sans numéro va dans
+    le prochain TP<n+1>/ quand des TP<n>/ existent), projet, DM, annales/examens, cours,
+    sinon « À classer/ »."""
     mod = normaliser(module)
     fn = normaliser(nom_fichier)
     sec = normaliser(section)
@@ -149,6 +164,10 @@ def suggerer_destination(section: str, module: str, nom_fichier: str,
             return f"TP/TP{numero}/", f"numéro TP{numero} dans le {source}", False
 
     if _MOT_TP.search(mod) or _MOT_TP.search(fn):
+        suivant = prochain_numero_tp(dossier_matiere)
+        if suivant is not None:
+            return (f"TP/TP{suivant}/",
+                    f"TP sans numéro : nouveau TP{suivant} (après les TP existants)", False)
         return "TP/", "TP sans numéro : à répartir", True
     if _MOT_TD.search(mod) or _MOT_TD.search(fn):
         return "TD/", "TD sans numéro : à répartir", True

@@ -30,6 +30,8 @@ _CODE_COURS = re.compile(r"^\d{2}-([A-Za-z0-9]+)-")
 # Code du cours (« 26-PBI-… ») → dossier local, quand le nom Moodle ne correspond pas
 MATIERES_FORCEES = {
     "PBI": "Projet Bachelor IPSA",
+    # Sans espaces : le bouton ▶ de VS Code casse sur les chemins avec espaces
+    "BIN313": "Apprentissage_automatique_Machine_learning",
 }
 # Campus à exclure (noms de section) ; tout ce qui n'en mentionne aucun est gardé pour les devoirs
 AUTRES_CAMPUS = ("TOULOUSE",)
