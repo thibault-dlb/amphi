@@ -70,7 +70,7 @@ Si deux PC partagent le même dossier OneDrive des cours, ils se partagent la tr
 - à la fin d'un enregistrement, l'audio est déposé tout de suite dans le dossier du cours
   (`audio.flac` + `meta.json`) et ce PC transcrit aussitôt ;
 - l'autre PC, s'il est allumé avec Amphi lancé, repère un cours déposé que personne ne transcrit
-  (au bout de 2 min environ) et le prend en charge ; si le premier PC le transcrit déjà, la ligne
+  (au bout d'une minute environ) et le prend en charge ; si le premier PC le transcrit déjà, la ligne
   reste visible, en attente (« 🔒 Verrouillé : pris par <PC> », bouton « Transcrire aussi ici »)
   et repart toute seule si le verrou est rendu ;
 - le premier PC à finir gagne : l'autre abandonne son travail (« terminé par <PC> »).
