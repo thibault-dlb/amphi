@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 HIDDEN_DIR = ".amphi"
 LOCK_STALE_S = 600.0     # verrou sans battement depuis 10 min : abandonné
 HEARTBEAT_S = 30.0       # fréquence de rafraîchissement du verrou
-SETTLE_S = 120.0         # délai laissé au déposant pour poser son verrou avant qu'un autre prenne
+SETTLE_S = 45.0          # délai laissé au déposant pour poser son verrou avant qu'un autre prenne
 CONFLICT_GRACE_S = 3600.0  # au-delà, n'importe quel PC peut trancher un conflit
 AUDIO_NAMES = ("audio.flac", "audio.wav", "audio.opus", "audio.ogg", "audio.m4a")
 

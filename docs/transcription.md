@@ -113,7 +113,7 @@ Règles :
 
 - Le PC qui enregistre transcrit **aussitôt** et pose son verrou.
 - L'autre PC cherche toutes les 30 s (niveau des Réglages) les dossiers avec un audio complet,
-  sans `transcript.md`, sans verrou vivant, déposés depuis plus de 2 min. Il les transcrit
+  sans `transcript.md`, sans verrou vivant, déposés depuis plus de 45 s. Il les transcrit
   **depuis le début**. Un dossier sans `meta.json` est pris aussi (matière et niveau = dossiers
   parents, date et titre = nom du dossier, langue = celle du dernier cours de la matière).
 - Le verrou est **rendu** sur pause manuelle, pause batterie et fermeture d'Amphi ; gardé pendant
