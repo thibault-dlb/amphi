@@ -1,12 +1,12 @@
-"""Thème sombre compact (fenêtre Windows classique, souvent sur le ScreenPad)."""
+"""Thème sombre compact (fenêtre Windows classique, souvent sur le ScreenPad), sur fond noir pur."""
 
 from __future__ import annotations
 
 COLORS = {
-    "bg": "#1e1f22",
-    "panel": "#26282c",
-    "input": "#2d2f34",
-    "border": "#3a3d42",
+    "bg": "#000000",
+    "panel": "#0e0f11",
+    "input": "#18191c",
+    "border": "#2a2c30",
     "text": "#e4e4e6",
     "dim": "#9aa0a6",
     "rec": "#e5484d",
@@ -57,14 +57,14 @@ QPushButton {{
     padding: 7px 12px;
 }}
 QPushButton:hover {{ border-color: {COLORS['accent']}; }}
-QPushButton:disabled {{ color: #63666b; background: #24262a; }}
+QPushButton:disabled {{ color: #63666b; background: #111214; }}
 
 QPushButton#Record {{
     background: {COLORS['rec']}; border: none; color: white;
     font-size: 15px; font-weight: 700; padding: 13px; border-radius: 10px;
 }}
 QPushButton#Record:hover {{ background: {COLORS['rec_hover']}; }}
-QPushButton#Record[recording="true"] {{ background: #3a2a2b; border: 1px solid {COLORS['rec']}; color: {COLORS['rec']}; }}
+QPushButton#Record[recording="true"] {{ background: #241213; border: 1px solid {COLORS['rec']}; color: {COLORS['rec']}; }}
 
 QPushButton#Primary {{ background: {COLORS['accent']}; border: none; color: white; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {COLORS['accent_hover']}; }}
