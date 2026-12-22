@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -223,11 +223,12 @@ class QueuePane(QFrame):
         self._items: dict[int, QueueItem] = {}
         self._last_sig: tuple = ()
         # Défilement automatique : le cours en cours de transcription en haut de la vue (les
-        # cours à venir, plus récents, sont cachés au-dessus ; ceux déjà faits en dessous).
-        # La vue n'est recalée que quand la file change : un défilement manuel est respecté
-        # jusque-là.
+        # cours à venir, plus récents, sont cachés au-dessus ; ceux déjà faits en dessous),
+        # ou la vue calée tout en bas quand la liste s'arrête avant (cours les plus anciens :
+        # pas de vide sous le dernier cours). La vue n'est recalée que quand la file change :
+        # un défilement manuel est respecté jusque-là.
         self._anchor_id: int | None = None
-        self._anchor_pending = False  # recalage demandé, pas encore atteint (plage trop courte)
+        self._anchor_pending = False  # recalage demandé, plage de défilement pas encore à jour
         # indicateur de charge GPU (nvidia-smi, uniquement pendant une transcription)
         self._gpu_busy = False      # une mesure est en cours (pas de chevauchement)
         self._gpu_last = 0.0        # horodatage (monotonic) de la dernière mesure lancée
@@ -270,16 +271,12 @@ class QueuePane(QFrame):
         self._list.setContentsMargins(0, 0, 4, 0)
         self._list.setSpacing(8)
         self._list.addStretch(1)
-        # vide sous le dernier cours, juste assez pour que le cours en cours puisse monter
-        # tout en haut de la vue même s'il y a peu de cours terminés en dessous
-        self._tail = QWidget()
-        self._tail.setFixedHeight(0)
-        self._list.addWidget(self._tail)
         self._scroll.setWidget(self._holder)
-        self._scroll.viewport().installEventFilter(self)
         # la plage de défilement s'agrandit après coup (mise en page différée des cartes) :
-        # le recalage est refait jusqu'à atteindre sa cible
-        self._scroll.verticalScrollBar().rangeChanged.connect(self._retry_anchor)
+        # le recalage est refait à chaque changement, jusqu'à ce que je fasse défiler à la main
+        bar = self._scroll.verticalScrollBar()
+        bar.rangeChanged.connect(self._retry_anchor)
+        bar.actionTriggered.connect(self._manual_scroll)
         root.addWidget(self._scroll, 1)
 
         self._empty = QLabel("Rien en attente.\nLes enregistrements validés arrivent ici.")
@@ -322,33 +319,17 @@ class QueuePane(QFrame):
         if actionable and (power.on_ac_power() or FORCE_BATTERY_FLAG.exists()):
             self.work_available.emit()
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (API Qt)
-        if obj is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
-            self._fit_tail()  # hauteur de vue changée (fenêtre, séparateur) : vide recalculé
-        return super().eventFilter(obj, event)
-
-    def _fit_tail(self) -> QueueItem | None:
-        """Ajuste le vide final pour que le cours en cours puisse être en haut de la vue.
-        Renvoie sa carte (None sans transcription en cours)."""
-        anchor = self._items.get(self._anchor_id) if self._anchor_id is not None else None
-        cards = list(self._items.values())
-        need = 0
-        if anchor is not None and cards:
-            self._list.activate()  # géométrie à jour (cartes tout juste créées)
-            below = cards[-1].geometry().bottom() - anchor.geometry().top() + 1
-            need = max(0, self._scroll.viewport().height() - below - self._list.spacing())
-        if self._tail.height() != need:
-            self._tail.setFixedHeight(need)
-            self._list.activate()
-        return anchor
-
     def _scroll_to_anchor(self) -> None:
-        """Cours en cours de transcription en haut de la vue ; sinon haut de la liste."""
-        anchor = self._fit_tail()
+        """Cours en cours de transcription en haut de la vue, sans dépasser la fin de la liste
+        (cours les plus anciens : vue tout en bas). Sans transcription : haut de la liste."""
+        anchor = self._items.get(self._anchor_id) if self._anchor_id is not None else None
+        if anchor is not None:
+            self._list.activate()  # géométrie à jour (cartes tout juste créées)
         bar = self._scroll.verticalScrollBar()
-        target = anchor.geometry().top() if anchor is not None else 0
-        bar.setValue(target)
-        self._anchor_pending = bar.value() != target
+        bar.setValue(min(anchor.geometry().top(), bar.maximum()) if anchor is not None else 0)
+
+    def _manual_scroll(self, _action: int) -> None:
+        self._anchor_pending = False  # défilement à la main (molette, barre) : respecté
 
     def _retry_anchor(self, _min: int, _max: int) -> None:
         if self._anchor_pending:
@@ -418,7 +399,7 @@ class QueuePane(QFrame):
         # on vide et on reconstruit : ne tourne que sur changement de structure
         while self._list.count():
             item = self._list.takeAt(0)
-            if item.widget() and item.widget() not in (self._empty, self._tail):
+            if item.widget() and item.widget() is not self._empty:
                 item.widget().deleteLater()
         self._items.clear()
 
@@ -435,4 +416,3 @@ class QueuePane(QFrame):
             self._items[rec.id] = w
             self._list.addWidget(w)
         self._list.addStretch(1)
-        self._list.addWidget(self._tail)
