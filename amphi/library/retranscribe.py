@@ -7,7 +7,7 @@ audio directement, passe par la même chaîne qu'un cours neuf (normalisation de
 WAV temporaire, puis Whisper), puis :
 
 - remplace `transcript.md` ;
-- supprime l'ancien `resume.md`, que Gemini refait, puis met à jour l'index des thèmes
+- supprime l'ancien `resume.md`, que l'IA refait, puis met à jour l'index des thèmes
   (les anciens passages du cours sont écartés) ;
 - ne réécrit JAMAIS l'archive audio.
 

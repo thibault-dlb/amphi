@@ -16,8 +16,8 @@ class Status:
     PAUSED_NO_AC = "paused_no_ac"    # en pause : laptop sur batterie
     PAUSED_USER = "paused_user"      # en pause : demandé par l'utilisateur
     TRANSCRIBED = "transcribed"      # transcript.md écrit, avant résumé
-    SUMMARIZING = "summarizing"      # appel Gemini en cours (résumé)
-    INDEXING = "indexing"            # appel Gemini en cours (index des thèmes de la matière)
+    SUMMARIZING = "summarizing"      # appel IA en cours (résumé)
+    INDEXING = "indexing"            # appel IA en cours (index des thèmes de la matière)
     DONE = "done"                    # transcript (+ résumé, + index) livrés
     TRANSCRIBE_FAILED = "transcribe_failed"
     SUMMARY_FAILED = "summary_failed"  # transcript OK, résumé en échec

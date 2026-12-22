@@ -1,7 +1,7 @@
 # Amphi
 
 Enregistreur de cours + transcription locale (Faster-Whisper) + résumé automatique
-(Gemini). Adapté à un **Dell XPS 15 9510** (i7-11800H, 32 Go, **GPU NVIDIA RTX 3050 Ti
+(Claude, Gemini en repli). Adapté à un **Dell XPS 15 9510** (i7-11800H, 32 Go, **GPU NVIDIA RTX 3050 Ti
 Laptop 4 Go**) : transcription sur GPU (CUDA) avec repli automatique sur CPU, fenêtre
 Windows classique, rangement dans `OneDrive\Cours\<Niveau>\<Matière>\`.
 
@@ -26,7 +26,9 @@ Bureau et dans le menu Démarrer.
 1. Ouvre **Réglages** (⚙ dans la barre de titre).
 2. **Rangement** : vérifie le dossier des cours, choisis ton **niveau**, clique
    « Scanner les matières ».
-3. **Résumé IA** (facultatif) : colle une clé API Gemini créée sur
+3. **Résumé IA** (facultatif) : par défaut, Claude Code fait le résumé et l'index
+   (`claudepro` avec Opus, puis `claude` avec Sonnet), sans clé API. En repli, colle une clé
+   API Gemini créée sur
    <https://aistudio.google.com/apikey>, puis « Tester ».
    ⚠️ L'abonnement **Google AI Plus ne fournit pas** de clé — c'est un produit
    développeur distinct, gratuit pour les modèles Flash.
@@ -81,13 +83,13 @@ Résultat dans `OneDrive\Cours\<Niveau>\<Matière>\Enregistrements\<date>_<titre
 ```
 audio.flac       enregistrement recompressé sans perte
 transcript.md    transcription horodatée + marqueurs
-resume.md        plan + synthèse + formules (si Gemini configuré)
+resume.md        plan + synthèse + formules (Claude, ou Gemini en repli)
 meta.json        métadonnées
 ```
 
 ### Index des thèmes
 
-Après le résumé, une 2ᵉ requête Gemini met à jour l'index des thèmes de la matière, pensé pour
+Après le résumé, une 2ᵉ requête IA met à jour l'index des thèmes de la matière, pensé pour
 qu'un agent IA (Claude Code…) retrouve où chaque notion est traitée sans relire les transcripts :
 
 ```
@@ -95,7 +97,7 @@ qu'un agent IA (Claude Code…) retrouve où chaque notion est traitée sans rel
 <Matière>\Enregistrements\index_themes.json données de l'index (ne pas éditer)
 ```
 
-Gemini reçoit la liste des thèmes déjà indexés et le transcript du nouveau cours, lignes
+Le modèle reçoit la liste des thèmes déjà indexés et le transcript du nouveau cours, lignes
 numérotées ; il ne renvoie que l'apport de ce cours, que l'app fusionne dans l'index. Les
 références des cours précédents ne repassent jamais par le modèle. Désactivable dans
 Réglages > Résumé IA. En cas d'échec, bouton « Relancer l'index » dans la file.
@@ -229,7 +231,7 @@ passe habituel du compte ne fonctionne pas).
 ```
 amphi/
   audio/       capture (pause/marqueurs/anti-crash), encodage FLAC
-  transcribe/  moteur faster-whisper, worker autonome, rendu Markdown, résumé + index des thèmes (Gemini)
+  transcribe/  moteur faster-whisper, worker autonome, rendu Markdown, résumé + index des thèmes (Claude, Gemini en repli)
   library/     index SQLite, découverte des matières
   moodle/      devoirs Moodle (lecture seule, campus Paris) → calendrier iCloud (CalDAV)
   ui/          fenêtre compacte, dialogues

@@ -35,8 +35,28 @@ def _elapsed(seconds: float) -> str:
     return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60:02d} s"
 
 
-def _gemini_label(what: str, r: Recording) -> str:
-    """« Résumé Gemini — gemini-flash-latest · essai 1/4 · … · en attente de la réponse… · 42 s ».
+def _short_author(author: str) -> str:
+    """« Claude Opus 5.5 (claudepro) » → « Claude Opus 5.5 » ; la carte reste compacte, le
+    détail complet est dans l'infobulle."""
+    return author.split(" (")[0]
+
+
+def _authors_text(r: Recording) -> str:
+    """« résumé : Claude Opus 5.5 · index : Gemini 3.5 Flash » (vide si inconnu)."""
+    ia = r.ai_authors
+    resume, index = ia.get("resume", ""), ia.get("index", "")
+    if resume and resume == index:
+        return f"résumé + index : {_short_author(resume)}"
+    parts = []
+    if resume:
+        parts.append(f"résumé : {_short_author(resume)}")
+    if index:
+        parts.append(f"index : {_short_author(index)}")
+    return " · ".join(parts)
+
+
+def _ai_label(what: str, r: Recording) -> str:
+    """« Résumé IA — claudepro (opus) · 41 k caractères · en attente de la réponse… · 42 s ».
 
     Un détail qui finit par « … » est une attente ouverte depuis la dernière écriture
     du worker (updated_at) : on y ajoute le temps écoulé."""
@@ -76,7 +96,7 @@ class QueueItem(QFrame):
 
         self._status = QLabel()
         self._status.setStyleSheet("font-size:12px;")
-        self._status.setWordWrap(True)  # détail Gemini : modèle, essai, attente
+        self._status.setWordWrap(True)  # détail IA : moteur, essai, attente
         lay.addWidget(self._status)
 
         self._bar = QProgressBar()
@@ -123,8 +143,8 @@ class QueueItem(QFrame):
                 else f"En pause — {r.stage}" if r.stage else "En pause"
             ),
             Status.TRANSCRIBED: "Transcript prêt — résumé à suivre",
-            Status.SUMMARIZING: _gemini_label("Résumé Gemini", r),
-            Status.INDEXING: _gemini_label("Index des thèmes", r),
+            Status.SUMMARIZING: _ai_label("Résumé IA", r),
+            Status.INDEXING: _ai_label("Index des thèmes", r),
             Status.DONE: "✓ Terminé",
             Status.TRANSCRIBE_FAILED: "✗ Échec de la transcription",
             Status.SUMMARY_FAILED: "✓ Transcript OK · résumé en échec",
@@ -135,10 +155,17 @@ class QueueItem(QFrame):
             label = f"{label} · {r.stage}"
         elif r.status == Status.DONE and r.stage.startswith("terminé par "):
             label = f"✓ T{r.stage[1:]}"
+        if r.status in (Status.DONE, Status.INDEX_FAILED):
+            authors = _authors_text(r)
+            if authors:
+                label = f"{label} · {authors}"
         self._status.setText(label)
         self._status.setStyleSheet(f"font-size:12px;color:{colour};")
+        names = {"resume": "Résumé", "index": "Index"}
+        tips = [f"{names.get(k, k)} : {v}" for k, v in r.ai_authors.items() if v]
         if r.error:
-            self._status.setToolTip(r.error)
+            tips.append(r.error)
+        self._status.setToolTip("\n".join(tips))
 
         if r.status in (Status.TRANSCRIBING, Status.PAUSED_USER) and r.progress > 0:
             self._bar.setRange(0, 100)

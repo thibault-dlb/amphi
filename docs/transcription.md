@@ -11,9 +11,9 @@ basse** (CPU et disque).
   sans travail.
 - Un seul worker à la fois (verrou `.worker.lock`, contenant son PID ; un verrou périmé est
   retiré).
-- Les **transcriptions passent avant les résumés**. Les appels Gemini (résumé, index)
-  tournent en parallèle dans un pool de threads, pour ne pas retarder la transcription
-  suivante.
+- Les **transcriptions passent avant les résumés**. Les appels IA (Claude ou Gemini :
+  résumé puis index) tournent dans un pool de threads, pour ne pas retarder la transcription
+  suivante : un thread par cours, sans limite du nombre de cours résumés en même temps.
 
 Options de ligne de commande : `--once` (traite la file puis sort), `--idle-exit SECONDES`.
 
@@ -26,8 +26,8 @@ Options de ligne de commande : `--once` (traite la file puis sort), `--idle-exit
 | `paused_no_ac` | en pause (batterie) | reprendra au branchement |
 | `paused_user` | en pause | attend un clic « Reprendre » |
 | `transcribed` | transcript prêt | livré dans le dossier de la matière, résumé à faire |
-| `summarizing` | résumé… | requête Gemini (résumé) |
-| `indexing` | index des thèmes… | requête Gemini (index) |
+| `summarizing` | résumé… | requête IA (résumé) |
+| `indexing` | index des thèmes… | requête IA (index) |
 | `done` | terminé | tout est livré, dossier de staging supprimé |
 | `transcribe_failed` | échec transcription | bouton « Réessayer » |
 | `summary_failed` | résumé échoué | transcript livré ; bouton « Relancer le résumé » |
@@ -119,7 +119,7 @@ décodage préalable. Il passe ensuite par la même chaîne qu'un cours neuf (no
 parole en WAV temporaire, supprimé à la fin, puis Whisper), et :
 
 - **remplace** `transcript.md` et `meta.json` (`engine` mis à jour, `retranscribed_at` ajouté) ;
-- **supprime l'ancien `resume.md`** ; Gemini le refait, puis met à jour l'index des thèmes
+- **supprime l'ancien `resume.md`** ; l'IA le refait, puis met à jour l'index des thèmes
   (les anciens passages du cours sont écartés de `INDEX.md`) ;
 - ne **réécrit jamais l'archive audio**.
 

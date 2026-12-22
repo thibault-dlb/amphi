@@ -64,14 +64,20 @@ matière vide donne `Divers`.
 | `normalize_speech` | `true` | normalisation de la parole avant Whisper |
 | `benchmarked`, `benchmark_notes` | — | résultat du dernier benchmark |
 
-## `gemini` — résumé et index
+## `gemini` — résumé et index (Claude, Gemini en repli)
+
+Malgré son nom, la section règle toute l'IA du résumé et de l'index.
 
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `api_key` | `""` | clé Google AI Studio (en clair dans `config.json`) |
 | `model` | `gemini-flash-latest` | modèle principal |
 | `fallback_models` | liste | modèles de repli, dans l'ordre |
-| `enabled` | `true` | active le résumé (inactif sans clé de toute façon) |
+| `enabled` | `true` | active le résumé (inactif sans Claude ni clé Gemini) |
+| `claude_enabled` | `true` | Claude Code en priorité, avant Gemini |
+| `claude_pro_model` | `opus` | modèle de claudepro (`~\.claude-2`) |
+| `claude_model` | `sonnet` | modèle de claude (compte par défaut) |
+| `claude_timeout_s` | `600` | sans réponse au-delà : moteur suivant |
 | `auto_after_transcription` | `true` | lancer le résumé seul après la transcription |
 | `index_themes` | `true` | 2ᵉ requête : `INDEX.md` de la matière |
 | `thinking_budget` | `4096` | `-1` dynamique, `0` désactivé |

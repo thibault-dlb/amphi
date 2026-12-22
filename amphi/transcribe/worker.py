@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 
 IDLE_EXIT_S = 180.0
 BATTERY_POLL_S = 20.0
+SUMMARY_THREADS = 64  # pas de limite pratique : un thread par cours en attente de résumé
 
 # Le dossier de travail peut contenir RETRANSCRIBE_MARK, {"audio": "<archive audio du cours>"} :
 # le worker lit alors cet audio au lieu de capture.wav et ne le réécrit jamais. Deux cas
@@ -381,9 +382,11 @@ def _finalize(
     relay.write_json(target / "meta.json", payload)
     relay.copy_atomic(work / "transcript.md", transcript_target)
     if mode == relay.MODE_RETRANSCRIBE:
-        # l'ancien résumé décrit l'ancien transcript : il est remplacé (Gemini le refait,
+        # l'ancien résumé décrit l'ancien transcript : il est remplacé (l'IA le refait,
         # puis l'index — merge_course écarte les anciens passages de ce cours)
         (target / "resume.md").unlink(missing_ok=True)
+        store.set_ai_author(job.id, "resume", "")
+        store.set_ai_author(job.id, "index", "")
 
     store.update(
         job.id,
@@ -396,7 +399,7 @@ def _finalize(
 
 
 def _stage_fn(store: Store, job_id: int):
-    """Détail d'une requête Gemini (modèle, essai, attente) → champ `stage` affiché dans la file."""
+    """Détail d'une requête IA (moteur, essai, attente) → champ `stage` affiché dans la file."""
     last = ""
 
     def _set(text: str) -> None:
@@ -412,15 +415,22 @@ def _maybe_summarize(job: Recording, cfg: Config, store: Store, target: Path) ->
     resume_md = target / "resume.md"
     if resume_md.exists():  # déjà fait (reprise, relance de l'index) : on passe à l'index
         store.update(job.id, resume_path=str(resume_md))
+        if not job.ai_authors.get("resume"):
+            try:
+                author = summ.author_of(resume_md.read_text(encoding="utf-8"))
+            except OSError:
+                author = ""
+            if author:
+                store.set_ai_author(job.id, "resume", author)
         _maybe_index(job, cfg, store, target)
         return
 
-    if not (cfg.gemini.is_active() and cfg.gemini.auto_after_transcription):
+    if not (summ.ai_ready(cfg.gemini) and cfg.gemini.auto_after_transcription):
         store.update(job.id, status=Status.DONE, stage="terminé")
         return
 
     transcript_text = (target / "transcript.md").read_text(encoding="utf-8")
-    # rien de transcrit (silence, test, amphi inaudible) -> inutile d'appeler Gemini
+    # rien de transcrit (silence, test, amphi inaudible) -> inutile d'appeler l'IA
     if not summ.has_speech(transcript_text):
         store.update(job.id, status=Status.DONE, stage="terminé (rien à résumer)")
         return
@@ -431,7 +441,7 @@ def _maybe_summarize(job: Recording, cfg: Config, store: Store, target: Path) ->
     store.set_status(job.id, Status.SUMMARIZING)
     store.set_progress(job.id, progress=1.0, stage="préparation de la requête…")
     try:
-        content = summ.summarize(
+        content, author = summ.summarize(
             transcript_text, job.meta(), cfg.gemini, status=_stage_fn(store, job.id)
         )
     except summ.SummarySkipped as exc:
@@ -444,15 +454,16 @@ def _maybe_summarize(job: Recording, cfg: Config, store: Store, target: Path) ->
         return
     resume_md.write_text(content, encoding="utf-8")
     store.update(job.id, resume_path=str(resume_md))
-    log.info("Résumé écrit : %s", resume_md)
+    store.set_ai_author(job.id, "resume", author)
+    log.info("Résumé écrit par %s : %s", author, resume_md)
     _maybe_index(job, cfg, store, target)
 
 
 def _maybe_index(job: Recording, cfg: Config, store: Store, target: Path) -> None:
-    """2ᵉ requête Gemini, après le résumé : met à jour l'index des thèmes de la matière."""
+    """2ᵉ requête IA, après le résumé : met à jour l'index des thèmes de la matière."""
     transcript = target / "transcript.md"
     g = cfg.gemini
-    if not (g.is_active() and g.auto_after_transcription and g.index_themes):
+    if not (summ.ai_ready(g) and g.auto_after_transcription and g.index_themes):
         store.update(job.id, status=Status.DONE, stage="terminé")
         return
     if themes.is_indexed(transcript):
@@ -465,7 +476,9 @@ def _maybe_index(job: Recording, cfg: Config, store: Store, target: Path) -> Non
     store.set_status(job.id, Status.INDEXING)
     store.set_progress(job.id, progress=1.0, stage="lecture de l'index de la matière…")
     try:
-        count = themes.index_course(transcript, job.meta(), g, status=_stage_fn(store, job.id))
+        count, author = themes.index_course(
+            transcript, job.meta(), g, status=_stage_fn(store, job.id)
+        )
     except summ.SummarySkipped as exc:
         log.info("Index des thèmes non mis à jour (%s)", exc)
         store.update(job.id, status=Status.DONE, stage="terminé (sans index)")
@@ -474,8 +487,9 @@ def _maybe_index(job: Recording, cfg: Config, store: Store, target: Path) -> Non
         log.warning("Index des thèmes en échec (job %d) : %s", job.id, exc)
         store.set_status(job.id, Status.INDEX_FAILED, error=str(exc)[:500])
         return
+    store.set_ai_author(job.id, "index", author)
     store.update(job.id, status=Status.DONE, stage="terminé")
-    log.info("Index des thèmes à jour (job %d, %d thème(s))", job.id, count)
+    log.info("Index des thèmes à jour par %s (job %d, %d thème(s))", author, job.id, count)
 
 
 def _remove_tree(path: Path, attempts: int = 6) -> bool:
@@ -511,7 +525,7 @@ def _sweep_done_staging(store: Store) -> None:
 
 
 # Étapes servies par la boucle principale (CPU : faster-whisper) vs. par le pool
-# de résumés (I/O : appels réseau Gemini, résumé puis index des thèmes) — voir run().
+# de résumés (I/O : Claude ou Gemini, résumé puis index des thèmes) — voir run().
 _TRANSCRIPTION_WORK = {Status.TRANSCRIBING, Status.PAUSED_NO_AC, Status.QUEUED}
 _SUMMARY_WORK = {Status.TRANSCRIBED, Status.SUMMARIZING, Status.INDEXING}
 
@@ -520,7 +534,7 @@ def _process(
     job: Recording, cfg: Config, store: Store, engine: WhisperEngine,
     tick: Callable[[], None] | None = None,
 ) -> None:
-    """Transcrit puis livre le transcript (statut → TRANSCRIBED). Le résumé Gemini
+    """Transcrit puis livre le transcript (statut → TRANSCRIBED). Le résumé IA
     est traité à part, en parallèle (cf. _run_summary)."""
     work = Path(job.staging_dir) if job.staging_dir else None
     if not job.target_dir:
@@ -676,10 +690,13 @@ def run(idle_exit: float = IDLE_EXIT_S, once: bool = False) -> int:
     engine: WhisperEngine | None = None
     idle_since = time.monotonic()
 
-    # Les résumés Gemini (appel réseau, peu de CPU) tournent dans un thread à part
-    # pour ne pas bloquer la transcription suivante. max_workers=1 : un résumé à la
-    # fois, en parallèle de la transcription en cours sur le thread principal.
-    summary_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="amphi-summary")
+    # Les résumés (claude.exe ou Gemini : attente réseau, peu de CPU) tournent dans des threads
+    # à part pour ne pas bloquer la transcription suivante. Autant de cours en parallèle
+    # que de transcripts prêts (SUMMARY_THREADS n'est qu'un garde-fou) ; un seul thread par
+    # cours (in_flight), qui enchaîne résumé puis index.
+    summary_pool = ThreadPoolExecutor(
+        max_workers=SUMMARY_THREADS, thread_name_prefix="amphi-summary"
+    )
     in_flight: dict[int, Future] = {}
 
     try:
