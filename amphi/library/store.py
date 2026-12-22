@@ -268,9 +268,11 @@ class Store:
         row = self._con.execute("SELECT * FROM recordings WHERE id=?", (rec_id,)).fetchone()
         return Recording.from_row(row) if row else None
 
-    def all(self, limit: int = 300) -> list[Recording]:
+    def all(self, limit: int | None = 300) -> list[Recording]:
+        """Enregistrements du plus récent au plus ancien (`limit=None` : tous)."""
         rows = self._con.execute(
-            "SELECT * FROM recordings ORDER BY created_at DESC LIMIT ?", (limit,)
+            "SELECT * FROM recordings ORDER BY created_at DESC LIMIT ?",
+            (-1 if limit is None else limit,),  # LIMIT -1 = sans limite (SQLite)
         ).fetchall()
         return [Recording.from_row(r) for r in rows]
 

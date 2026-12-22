@@ -283,7 +283,9 @@ class QueuePane(QFrame):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = self.store.all(limit=40)
+        # tous les cours : avec une limite, les plus anciens (traités en premier) sortaient
+        # de la liste, et avec eux le cours en cours, l'indicateur GPU et le défilement
+        rows = self.store.all(limit=None)
         actionable = any(r.status in Status.ACTIONABLE for r in rows)
         self._update_power(actionable)
 
