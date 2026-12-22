@@ -9,7 +9,7 @@ par OneDrive : sur un nouveau PC, ou après une réinstallation, elle est vide a
 - **lecture seule sur OneDrive** : aucun fichier n'est écrit, déplacé ni supprimé ;
 - **idempotent** : un dossier déjà connu (même `target_dir`) est ignoré ;
 - **sans effet de bord** : seuls les statuts « terminé » et « résumé échoué » sont posés, aucun
-  n'est repris par le worker (donc rien n'est retranscrit ni envoyé à Gemini sans clic) ;
+  n'est repris par le worker (donc rien n'est retranscrit ni envoyé à l'IA sans clic) ;
 - `staging_dir` reste VIDE : l'interface supprime `staging_dir` quand on retire une ligne, il ne
   doit jamais pointer vers un dossier de cours.
 

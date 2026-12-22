@@ -26,7 +26,8 @@ amphi/
     worker.py       processus de transcription (file, reprise, pool des résumés)
     engine.py       enveloppe faster-whisper (chargement, annulation, segments)
     markdown.py     transcript.md (en-tête YAML, paragraphes, marqueurs)
-    summarize.py    appels Gemini (repli, relances, délai), resume.md
+    summarize.py    chaîne Claude → Gemini (generate_any), appels Gemini, resume.md
+    claude_cli.py   appel de claude.exe sans fenêtre (claudepro, claude)
     themes.py       index des thèmes : prompt, fusion, INDEX.md, CLI de rattrapage
   library/
     store.py        base SQLite partagée (mode WAL)
@@ -112,7 +113,7 @@ transcription → résumé ou index entamé → résumé à faire ; à égalité
 3. Le worker transcrit (`segments.jsonl` après chaque segment), écrit `transcript.md`, puis
    **livre** : audio archivé, `transcript.md` et `meta.json` dans le dossier de la matière
    (statut `transcribed`).
-4. Le pool de résumés appelle Gemini : `resume.md`, puis l'index des thèmes. Statut `done`,
+4. Le pool de résumés appelle Claude (Gemini en repli) : `resume.md`, puis l'index des thèmes. Statut `done`,
    le dossier de staging est supprimé (avec relances si un fichier est encore verrouillé ; sinon
    balayé au prochain démarrage).
 

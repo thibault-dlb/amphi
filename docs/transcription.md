@@ -11,9 +11,9 @@ basse** (CPU et disque).
   sans travail.
 - Un seul worker à la fois (verrou `.worker.lock`, contenant son PID ; un verrou périmé est
   retiré).
-- Les **transcriptions passent avant les résumés**. Les appels Gemini (résumé, index)
-  tournent en parallèle dans un pool de threads, pour ne pas retarder la transcription
-  suivante.
+- Les **transcriptions passent avant les résumés**. Les appels IA (Claude ou Gemini :
+  résumé puis index) tournent dans un pool de threads, pour ne pas retarder la transcription
+  suivante : un thread par cours, sans limite du nombre de cours résumés en même temps.
 
 Options de ligne de commande : `--once` (traite la file puis sort), `--idle-exit SECONDES`.
 
@@ -26,8 +26,8 @@ Options de ligne de commande : `--once` (traite la file puis sort), `--idle-exit
 | `paused_no_ac` | en pause (batterie) | reprendra au branchement |
 | `paused_user` | en pause | attend un clic « Reprendre » |
 | `transcribed` | transcript prêt | livré dans le dossier de la matière, résumé à faire |
-| `summarizing` | résumé… | requête Gemini (résumé) |
-| `indexing` | index des thèmes… | requête Gemini (index) |
+| `summarizing` | résumé… | requête IA (résumé) |
+| `indexing` | index des thèmes… | requête IA (index) |
 | `done` | terminé | tout est livré, dossier de staging supprimé |
 | `transcribe_failed` | échec transcription | bouton « Réessayer » |
 | `summary_failed` | résumé échoué | transcript livré ; bouton « Relancer le résumé » |

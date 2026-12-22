@@ -51,8 +51,15 @@ class GeminiConfig:
     thinking_budget: int = 4096         # -1 = dynamique ; 0 = désactivé
     prompt_override: str = ""           # remplace le prompt système par défaut si non vide
     acknowledged_privacy: bool = False  # l'utilisateur a vu l'avertissement "envoi en ligne"
+    # Claude Code (abonnement, sans clé API) passe avant Gemini : claudepro (compte pro,
+    # CLAUDE_CONFIG_DIR=~/.claude-2), puis claude (compte par défaut), puis Gemini en repli.
+    claude_enabled: bool = True
+    claude_pro_model: str = "opus"      # modèle demandé à claudepro
+    claude_model: str = "sonnet"        # modèle demandé à claude
+    claude_timeout_s: int = 600         # sans réponse au-delà : maillon suivant
 
     def is_active(self) -> bool:
+        """Gemini utilisable (clé renseignée). Claude : voir summarize.ai_ready()."""
         return self.enabled and bool(self.api_key.strip())
 
 

@@ -1,4 +1,7 @@
-"""Résumé de cours via Gemini (google-genai). Optionnel : sans clé API, non appelé.
+"""Résumé de cours : Claude Code d'abord (claudepro → claude), Gemini en repli.
+
+Chaîne commune au résumé et à l'index des thèmes : generate_any(). Claude passe par la
+ligne de commande `claude -p` (abonnement, cf. claude_cli) ; Gemini par google-genai.
 
 Rappel : l'abonnement Google AI Plus ne fournit PAS de clé. En créer une, gratuite,
 sur https://aistudio.google.com/apikey (palier gratuit → modèles Flash).
@@ -13,6 +16,7 @@ from collections.abc import Callable
 
 from ..config import GeminiConfig
 from ..models import RecordingMeta
+from . import claude_cli
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +55,7 @@ class SummaryError(RuntimeError):
 
 
 class SummarySkipped(RuntimeError):
-    """La dépendance google-genai n'est pas installée."""
+    """Aucun moteur utilisable (ni Claude ni clé Gemini), ou rien à traiter."""
 
 
 def strip_front_matter(md: str) -> str:
@@ -328,12 +332,84 @@ def generate(
     raise SummaryError(str(exc) if exc else "échec inconnu")
 
 
+def ai_ready(gcfg: GeminiConfig) -> bool:
+    """Résumé possible : activé, et Claude détecté sur ce PC ou clé Gemini renseignée."""
+    return gcfg.enabled and (gcfg.is_active() or bool(claude_cli.runners(gcfg)))
+
+
+def engine_label(gcfg: GeminiConfig) -> str:
+    """Moteur essayé en premier, pour le libellé d'attente (« Résumé Claude Opus… »)."""
+    first = claude_cli.runners(gcfg)
+    return f"Claude {first[0].model.capitalize()}" if first else "Gemini"
+
+
+def gemini_label(model: str) -> str:
+    """gemini-3.5-flash → « Gemini 3.5 Flash »."""
+    name = model.removeprefix("gemini-").replace("-", " ").strip()
+    return "Gemini " + " ".join(w if w[:1].isdigit() else w.capitalize() for w in name.split())
+
+
+def generate_any(
+    gcfg: GeminiConfig, system: str, user: str, json_schema: dict | None = None,
+    status: StatusFn | None = None, check: Callable[[str, str], object] | None = None,
+) -> tuple[str, str]:
+    """claudepro (Opus) → claude (Sonnet) → Gemini : le premier qui répond l'emporte.
+
+    Renvoie (texte, auteur lisible, ex. « Claude Opus 5.5 (claudepro) » ou « Gemini 3.5
+    Flash »). `check(texte, auteur)` valide la réponse (lève SummaryError si inexploitable) :
+    une réponse rejetée fait passer au maillon suivant, comme une panne ou un quota.
+    Lève SummarySkipped si aucun moteur n'est utilisable, SummaryError si tous ont échoué.
+    """
+    chain = claude_cli.runners(gcfg)
+    failures: list[str] = []
+    note = ""
+    size = f"{(len(system) + len(user) + 999) // 1000} k caractères"
+    for i, runner in enumerate(chain):
+        if status:
+            status(" · ".join(p for p in (
+                note, f"{runner.name} ({runner.model})", size, "en attente de la réponse…"
+            ) if p))
+        try:
+            text, model_id = claude_cli.run(
+                runner, system, user, json_schema, gcfg.claude_timeout_s
+            )
+            author = f"Claude {claude_cli.pretty_model(model_id, runner.model)} ({runner.name})"
+            if check:
+                check(text, author)
+            if i or note:
+                log.info("Réponse via %s", author)
+            return text, author
+        except (claude_cli.ClaudeError, SummaryError) as exc:
+            why = "quota atteint" if claude_cli.is_quota(str(exc)) else "échec"
+            log.warning("%s (%s) : %s — maillon suivant", runner.name, runner.model, exc)
+            failures.append(f"{runner.name} : {exc}")
+            note = f"{runner.name} {why}"
+
+    if not gcfg.is_active():
+        if not chain:
+            raise SummarySkipped("ni Claude ni clé Gemini")
+        raise SummaryError(" ; ".join(failures))
+
+    def say(text: str) -> None:
+        if status:
+            status(f"{note} → Gemini · {text}" if note else text)
+
+    try:
+        text, model = generate(gcfg, system, user, json_schema, say)
+        author = gemini_label(model)
+        if check:
+            check(text, author)
+    except SummaryError as exc:
+        raise SummaryError(" ; ".join([*failures, f"Gemini : {exc}"])) from exc
+    return text, author
+
+
 def _q(value: str) -> str:
     """Valeur YAML entre guillemets, échappée."""
     return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
-def _assemble(meta: RecordingMeta, body: str, model: str) -> str:
+def _assemble(meta: RecordingMeta, body: str, author: str) -> str:
     warn = "Résumé généré par IA à partir d'une transcription automatique — à vérifier."
     fm = [
         "---",
@@ -342,13 +418,13 @@ def _assemble(meta: RecordingMeta, body: str, model: str) -> str:
         "niveau: " + _q(meta.niveau),
         "date: " + meta.date,
         "duree: " + RecordingMeta.hhmmss(meta.duree_s),
-        "modele_resume: " + model,
+        "modele_resume: " + _q(author),
         "avertissement: " + _q(warn),
         "---",
         "",
         f"# {meta.matiere} — {meta.titre} · Résumé",
         "",
-        "> ⚠️ Généré automatiquement par Gemini à partir du transcript. "
+        f"> ⚠️ Généré automatiquement par {author} à partir du transcript. "
         "Vérifie les formules et les définitions avant de réviser dessus.",
         "",
         body.strip(),
@@ -357,12 +433,21 @@ def _assemble(meta: RecordingMeta, body: str, model: str) -> str:
     return "\n".join(fm)
 
 
+def author_of(resume_md: str) -> str:
+    """Auteur noté dans l'en-tête d'un resume.md (vide si absent)."""
+    m = re.search(r"^modele_resume:\s*(.+?)\s*$", resume_md[:2000], re.MULTILINE)
+    if not m:
+        return ""
+    value = m.group(1).strip().strip('"')
+    return gemini_label(value) if value.startswith("gemini-") else value  # anciens résumés
+
+
 def summarize(
     transcript_md: str, meta: RecordingMeta, gcfg: GeminiConfig, status: StatusFn | None = None
-) -> str:
-    """Renvoie le contenu de resume.md. Lève SummaryError / SummarySkipped en cas d'échec."""
-    if not gcfg.is_active():
-        raise SummarySkipped("Gemini non configuré")
+) -> tuple[str, str]:
+    """Renvoie (contenu de resume.md, auteur). Lève SummaryError / SummarySkipped."""
+    if not ai_ready(gcfg):
+        raise SummarySkipped("ni Claude ni clé Gemini")
 
     body_in = strip_front_matter(transcript_md)
     system = (gcfg.prompt_override or "").strip() or DEFAULT_SYSTEM_PROMPT
@@ -372,6 +457,6 @@ def summarize(
         f"Durée : {RecordingMeta.hhmmss(meta.duree_s)}\nLangue : {meta.langue}\n\n"
         f"Transcription automatique à synthétiser :\n\n{body_in}"
     )
-    log.info("Résumé Gemini (%s) : ~%d caractères en entrée", gcfg.model, len(user))
-    text, model_used = generate(gcfg, system, user, status=status)
-    return _assemble(meta, text, model_used)
+    log.info("Résumé : ~%d caractères en entrée", len(user))
+    text, author = generate_any(gcfg, system, user, status=status)
+    return _assemble(meta, text, author), author

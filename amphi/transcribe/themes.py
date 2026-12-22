@@ -1,6 +1,6 @@
-"""Index des thèmes par matière — 2ᵉ requête Gemini, enchaînée après le résumé.
+"""Index des thèmes par matière — 2ᵉ requête IA (Claude, Gemini en repli), après le résumé.
 
-Pour chaque cours, Gemini reçoit la liste des thèmes déjà indexés dans la matière et la
+Pour chaque cours, le modèle reçoit la liste des thèmes déjà indexés dans la matière et la
 transcription aux lignes numérotées. Il ne renvoie que l'apport de CE cours (thèmes
 existants ou nouveaux, passages avec plage de lignes, nature et note) ; la fusion se fait
 ici, si bien que les références des cours précédents ne repassent jamais par le modèle.
@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 from contextlib import contextmanager
@@ -34,7 +35,7 @@ from ..library import scan
 from ..logging_setup import setup
 from ..models import RecordingMeta
 from ..paths import INDEX_LOCK
-from .summarize import StatusFn, SummaryError, SummarySkipped, generate, has_speech
+from .summarize import StatusFn, SummaryError, SummarySkipped, ai_ready, generate_any, has_speech
 
 log = logging.getLogger(__name__)
 
@@ -346,7 +347,7 @@ def load_index(json_path: Path, matiere: str = "", niveau: str = "") -> dict:
 def merge_course(
     index: dict, key: str, course: dict, items: list[dict], numbered: list[tuple[int, str, str]]
 ) -> int:
-    """Intègre la réponse de Gemini pour le cours `key`. Renvoie le nombre de thèmes concernés."""
+    """Intègre la réponse du modèle pour le cours `key`. Renvoie le nombre de thèmes concernés."""
     lines = [n for n, _, _ in numbered]
     stamps = {n: stamp for n, stamp, _ in numbered}
     for theme in index["themes"]:  # réindexation : les anciens passages de ce cours disparaissent
@@ -425,6 +426,7 @@ def render_markdown(index: dict, subject: Path) -> str:
         ),
     )
     code = {key: f"C{i}" for i, (key, _) in enumerate(courses, start=1)}
+    authors = ", ".join(dict.fromkeys(c.get("modele", "") for _, c in courses if c.get("modele"))) or "IA"
     order = {key: i for i, (key, _) in enumerate(courses)}
 
     def position(ref: dict) -> tuple[int, int]:
@@ -437,7 +439,7 @@ def render_markdown(index: dict, subject: Path) -> str:
         f"cours_indexes: {len(courses)}",
         f"themes: {len(index['themes'])}",
         f"mis_a_jour: {index['mis_a_jour']}",
-        'genere_par: "Amphi (index des thèmes, Gemini)"',
+        "genere_par: " + json.dumps(f"Amphi (index des thèmes, {authors})", ensure_ascii=False),
         "---",
         "",
         f"# {index['matiere']} — Index des thèmes",
@@ -451,8 +453,8 @@ def render_markdown(index: dict, subject: Path) -> str:
         "",
         "## Cours",
         "",
-        "| Code | Date | Titre | Transcript |",
-        "|---|---|---|---|",
+        "| Code | Date | Titre | Transcript | Indexé par |",
+        "|---|---|---|---|---|",
     ]
     for key, course in courses:
         rel = course.get("transcript", "")
@@ -464,7 +466,8 @@ def render_markdown(index: dict, subject: Path) -> str:
         else:
             flag = ""
         titre = str(course.get("titre", "")).replace("|", "\\|")
-        out.append(f"| {code[key]} | {course.get('date', '')} | {titre} | `{rel}`{flag} |")
+        by = str(course.get("modele", "")).replace("|", "\\|")
+        out.append(f"| {code[key]} | {course.get('date', '')} | {titre} | `{rel}`{flag} | {by} |")
 
     out += ["", "## Thèmes", ""]
     first_seen = lambda t: min(map(position, t["refs"]), default=(len(order), 0))  # noqa: E731
@@ -491,7 +494,7 @@ def render_markdown(index: dict, subject: Path) -> str:
 @contextmanager
 def _index_lock():
     """Verrou court entre processus (worker, rattrapage) autour de lecture-fusion-écriture.
-    L'appel Gemini, long, se fait avant, hors verrou."""
+    L'appel au modèle, long, se fait avant, hors verrou."""
     deadline = time.monotonic() + LOCK_TIMEOUT_S
     while True:
         try:
@@ -555,16 +558,28 @@ def is_indexed(transcript: Path) -> bool:
         return False
 
 
+# Résumés et index tournent en parallèle dans le worker, mais deux cours d'une même matière
+# ne s'indexent pas en même temps : le second doit voir les thèmes créés par le premier,
+# sinon la même notion est créée deux fois sous des noms voisins.
+_subject_locks: dict[str, threading.Lock] = {}
+_subject_locks_guard = threading.Lock()
+
+
+def _subject_lock(subject: Path) -> threading.Lock:
+    with _subject_locks_guard:
+        return _subject_locks.setdefault(str(subject).casefold(), threading.Lock())
+
+
 def index_course(
     transcript: Path, meta: RecordingMeta, gcfg: GeminiConfig, status: StatusFn | None = None
-) -> int:
+) -> tuple[int, str]:
     """Ajoute ce cours à l'index des thèmes de sa matière (INDEX.md réécrit).
 
-    Renvoie le nombre de thèmes concernés. Lève SummarySkipped (rien à indexer, pas de clé)
-    ou SummaryError (échec Gemini, réponse inexploitable, index illisible).
+    Renvoie (nombre de thèmes concernés, auteur de l'index). Lève SummarySkipped (rien à
+    indexer, aucun moteur) ou SummaryError (tous les moteurs en échec, index illisible).
     """
-    if not gcfg.api_key.strip():
-        raise SummarySkipped("clé Gemini absente")
+    if not ai_ready(gcfg):
+        raise SummarySkipped("ni Claude ni clé Gemini")
     text, sha1 = _read(transcript)
     numbered = numbered_lines(text)
     if not numbered or not has_speech(text):
@@ -572,30 +587,53 @@ def index_course(
 
     subject, json_path, _ = _locations(transcript)
     key = course_key(transcript)
-    user = build_prompt(load_index(json_path, meta.matiere, meta.niveau), meta, numbered)
-    log.info("Index des thèmes (%s) : %s — ~%d caractères en entrée", gcfg.model, key, len(user))
-    reply, model = generate(gcfg, SYSTEM_PROMPT, user, json_schema=SCHEMA, status=status)
-    if status:
-        status(f"réponse de {model} reçue · fusion dans l'index…")
-    items = parse_reply(reply, model)
+    lines = [n for n, _, _ in numbered]
+    stamps = {n: stamp for n, stamp, _ in numbered}
+    parsed: list[dict] = []
 
-    course = {
-        "titre": meta.titre,
-        "date": meta.date,
-        "duree": RecordingMeta.hhmmss(meta.duree_s),
-        "transcript": transcript.relative_to(subject).as_posix(),
-        "sha1": sha1,
-        "modele": model,
-        "indexe_le": datetime.now().isoformat(timespec="seconds"),
-    }
-    with _index_lock():
-        index = load_index(json_path, meta.matiere, meta.niveau)  # relu : a pu changer entre-temps
-        count = merge_course(index, key, course, items, numbered)
-        if not count:
-            raise SummaryError(f"aucun passage exploitable dans la réponse de {model}")
-        _save(index, json_path, subject)
-    log.info("Index des thèmes écrit : %s (%d thème(s) pour ce cours)", subject / INDEX_MD, count)
-    return count
+    def check(reply: str, author: str) -> None:
+        """Réponse inexploitable → maillon suivant (Claude → Gemini)."""
+        items = parse_reply(reply, author)
+        if not any(_clean_passages(i.get("passages"), stamps, lines) for i in items):
+            raise SummaryError(f"aucun passage exploitable dans la réponse de {author}")
+        parsed[:] = items
+
+    lock = _subject_lock(subject)
+    if not lock.acquire(blocking=False):
+        if status:
+            status("un autre cours de la matière est en cours d'indexation…")
+        lock.acquire()
+    try:
+        user = build_prompt(load_index(json_path, meta.matiere, meta.niveau), meta, numbered)
+        log.info("Index des thèmes : %s — ~%d caractères en entrée", key, len(user))
+        _, author = generate_any(
+            gcfg, SYSTEM_PROMPT, user, json_schema=SCHEMA, status=status, check=check
+        )
+        if status:
+            status(f"réponse de {author} reçue · fusion dans l'index…")
+
+        course = {
+            "titre": meta.titre,
+            "date": meta.date,
+            "duree": RecordingMeta.hhmmss(meta.duree_s),
+            "transcript": transcript.relative_to(subject).as_posix(),
+            "sha1": sha1,
+            "modele": author,
+            "indexe_le": datetime.now().isoformat(timespec="seconds"),
+        }
+        with _index_lock():
+            index = load_index(json_path, meta.matiere, meta.niveau)  # relu : a pu changer
+            count = merge_course(index, key, course, parsed, numbered)
+            if not count:
+                raise SummaryError(f"aucun passage exploitable dans la réponse de {author}")
+            _save(index, json_path, subject)
+    finally:
+        lock.release()
+    log.info(
+        "Index des thèmes écrit par %s : %s (%d thème(s) pour ce cours)",
+        author, subject / INDEX_MD, count,
+    )
+    return count, author
 
 
 # --------------------------------------------------------------------------- #
@@ -661,8 +699,8 @@ def _dry_run(transcript: Path, meta: RecordingMeta, label: str) -> None:
 
 def run(*, matiere: str | None = None, force: bool = False, dry_run: bool = False) -> int:
     cfg = Config.load()
-    if not dry_run and not cfg.gemini.api_key.strip():
-        log.error("Clé Gemini absente (Réglages > Résumé IA) : rien à faire.")
+    if not dry_run and not ai_ready(cfg.gemini):
+        log.error("Ni Claude ni clé Gemini (Réglages > Résumé IA) : rien à faire.")
         return 1
     subjects = discover(cfg, matiere)
     if not subjects:
@@ -682,8 +720,8 @@ def run(*, matiere: str | None = None, force: bool = False, dry_run: bool = Fals
                 if dry_run:
                     _dry_run(transcript, meta, label)
                 else:
-                    count = index_course(transcript, meta, cfg.gemini)
-                    log.info("   %s : %d thème(s)", label, count)
+                    count, author = index_course(transcript, meta, cfg.gemini)
+                    log.info("   %s : %d thème(s) — %s", label, count, author)
             except SummarySkipped as exc:
                 log.info("   %s : ignoré (%s)", label, exc)
             except (SummaryError, OSError) as exc:
@@ -701,11 +739,11 @@ def run(*, matiere: str | None = None, force: bool = False, dry_run: bool = Fals
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Index des thèmes par matière (Gemini)")
+    ap = argparse.ArgumentParser(description="Index des thèmes par matière (Claude, Gemini en repli)")
     ap.add_argument("--all", action="store_true", help="tous les cours transcrits")
     ap.add_argument("--matiere", help="une seule matière (nom du dossier)")
     ap.add_argument("--force", action="store_true", help="réindexer aussi les cours déjà indexés")
-    ap.add_argument("--dry-run", action="store_true", help="lister sans appeler Gemini")
+    ap.add_argument("--dry-run", action="store_true", help="lister sans appeler le modèle")
     args = ap.parse_args()
     if not (args.all or args.matiere):
         ap.error("préciser --all ou --matiere NOM")

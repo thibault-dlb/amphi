@@ -331,7 +331,7 @@ class MainWindow(QMainWindow):
             problems.append("ton niveau")
         if not self.cfg.matieres:
             problems.append("tes matières")
-        if self.cfg.gemini.enabled and not self.cfg.gemini.api_key:
+        if self.cfg.gemini.enabled and not self.cfg.gemini.api_key and not self.cfg.gemini.claude_enabled:
             problems.append("ta clé Gemini (résumés)")
         show = bool(problems) and not self.cfg.onboarding_done
         self._banner.setVisible(show)
@@ -718,7 +718,7 @@ class MainWindow(QMainWindow):
 
     def _stop_worker(self, grace_s: float = 8.0) -> None:
         """Fermer Amphi arrête aussi le worker : arrêt propre (drapeau, checkpoint conservé),
-        puis kill si un résumé Gemini ou un segment tarde. Tout est repris au prochain lancement."""
+        puis kill si un résumé IA ou un segment tarde. Tout est repris au prochain lancement."""
         try:
             pid = int(WORKER_LOCK.read_text().strip())
             proc = psutil.Process(pid)
@@ -825,7 +825,7 @@ class MainWindow(QMainWindow):
         text = (
             f"Retranscrire « {rec.titre} » ({rec.date}) ?\n\n"
             "• le transcript actuel est remplacé ;\n"
-            "• le résumé et l'index des thèmes sont refaits par Gemini (les anciens sont "
+            "• le résumé et l'index des thèmes sont refaits par l'IA (les anciens sont "
             "remplacés) ;\n"
             "• l'archive audio n'est pas modifiée."
         )

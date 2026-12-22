@@ -1,4 +1,4 @@
-"""Réglages : rangement, micro & moteur, résumé Gemini, comportement."""
+"""Réglages : rangement, micro & moteur, résumé IA (Claude puis Gemini), comportement."""
 
 from __future__ import annotations
 
@@ -222,6 +222,41 @@ class SettingsDialog(QDialog):
         self._g_enabled.setChecked(self.cfg.gemini.enabled)
         form.addRow(self._g_enabled)
 
+        # -- Claude (prioritaire) --
+        self._c_enabled = QCheckBox("Utiliser Claude en priorité (claudepro, puis claude, puis Gemini)")
+        self._c_enabled.setChecked(self.cfg.gemini.claude_enabled)
+        form.addRow(self._c_enabled)
+
+        self._c_pro_model = QComboBox()
+        self._c_pro_model.setEditable(True)
+        self._c_pro_model.addItems(["opus", "sonnet", "fable"])
+        self._c_pro_model.setCurrentText(self.cfg.gemini.claude_pro_model)
+        form.addRow("Modèle claudepro", self._c_pro_model)
+
+        self._c_model = QComboBox()
+        self._c_model.setEditable(True)
+        self._c_model.addItems(["sonnet", "opus", "haiku"])
+        self._c_model.setCurrentText(self.cfg.gemini.claude_model)
+        c_test = QPushButton("Tester Claude")
+        c_test.clicked.connect(self._test_claude)
+        crow = QHBoxLayout()
+        crow.addWidget(self._c_model, 1)
+        crow.addWidget(c_test)
+        form.addRow("Modèle claude", self._wrap(crow))
+
+        self._c_status = QLabel(self._claude_detected())
+        self._c_status.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
+        self._c_status.setWordWrap(True)
+        form.addRow("", self._c_status)
+        cnote = QLabel(
+            "claudepro = claude.exe avec le compte de ~\\.claude-2 ; claude = compte par défaut. "
+            "En cas d'échec (quota, pas de réponse en 10 min, réponse illisible), l'app passe "
+            "au suivant, puis à Gemini si une clé est renseignée."
+        )
+        cnote.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
+        cnote.setWordWrap(True)
+        form.addRow("", cnote)
+
         self._g_key = QLineEdit(self.cfg.gemini.api_key)
         self._g_key.setEchoMode(QLineEdit.EchoMode.Password)
         self._g_key.setPlaceholderText("Clé API Google AI Studio (AIza…)")
@@ -233,7 +268,7 @@ class SettingsDialog(QDialog):
         krow.addWidget(self._g_key, 1)
         krow.addWidget(paste)
         krow.addWidget(test)
-        form.addRow("Clé API", self._wrap(krow))
+        form.addRow("Clé Gemini (repli)", self._wrap(krow))
 
         self._g_status = QLabel("")
         self._g_status.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
@@ -251,13 +286,13 @@ class SettingsDialog(QDialog):
         mrow = QHBoxLayout()
         mrow.addWidget(self._g_model, 1)
         mrow.addWidget(refresh)
-        form.addRow("Modèle", self._wrap(mrow))
+        form.addRow("Modèle Gemini", self._wrap(mrow))
 
         self._g_auto = QCheckBox("Enchaîner automatiquement (sinon : bouton dans la file)")
         self._g_auto.setChecked(self.cfg.gemini.auto_after_transcription)
         form.addRow(self._g_auto)
 
-        self._g_index = QCheckBox("Construire l'index des thèmes de chaque matière (2ᵉ requête Gemini)")
+        self._g_index = QCheckBox("Construire l'index des thèmes de chaque matière (2ᵉ requête IA)")
         self._g_index.setChecked(self.cfg.gemini.index_themes)
         form.addRow(self._g_index)
         index_now = QPushButton("Indexer les cours déjà transcrits…")
@@ -266,7 +301,7 @@ class SettingsDialog(QDialog):
         ihint = QLabel(
             "Après chaque résumé, le fichier INDEX.md de la matière liste les thèmes vus et les "
             "lignes des transcripts où ils sont traités (nature du passage + note), pour Claude "
-            "ou toi. Le bouton rattrape les cours transcrits avant (clé enregistrée requise)."
+            "ou toi. Le bouton rattrape les cours transcrits avant (réglages enregistrés requis)."
         )
         ihint.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
         ihint.setWordWrap(True)
@@ -277,7 +312,7 @@ class SettingsDialog(QDialog):
         self._g_think.setSingleStep(1024)
         self._g_think.setValue(self.cfg.gemini.thinking_budget)
         self._g_think.setSpecialValueText("dynamique (-1)")
-        form.addRow("Budget de réflexion", self._g_think)
+        form.addRow("Réflexion Gemini", self._g_think)
 
         mnote = QLabel(
             "gemini-flash-latest suit le Flash stable du moment. Si un modèle est saturé "
@@ -298,8 +333,8 @@ class SettingsDialog(QDialog):
         form.addRow(link)
 
         warn = QLabel(
-            "⚠ Le transcript est envoyé aux serveurs Google. Sur le palier gratuit, "
-            "Google peut l'utiliser pour améliorer ses produits."
+            "⚠ Le transcript est envoyé à Anthropic (Claude) ou, en repli, aux serveurs Google. "
+            "Sur le palier gratuit, Google peut l'utiliser pour améliorer ses produits."
         )
         warn.setWordWrap(True)
         warn.setStyleSheet(f"color:{COLORS['amber']};font-size:11px;")
@@ -443,6 +478,50 @@ class SettingsDialog(QDialog):
         )
         dlg.exec()
 
+    # -- Claude ----------------------------------------------------
+    def _claude_cfg(self):
+        from ..config import GeminiConfig
+
+        return GeminiConfig(
+            claude_enabled=True,
+            claude_pro_model=self._c_pro_model.currentText().strip() or "opus",
+            claude_model=self._c_model.currentText().strip() or "sonnet",
+        )
+
+    def _claude_detected(self) -> str:
+        from ..transcribe import claude_cli
+
+        return claude_cli.describe(self._claude_cfg())
+
+    def _test_claude(self) -> None:
+        from ..transcribe import claude_cli
+
+        gcfg = self._claude_cfg()
+        chain = claude_cli.runners(gcfg)
+        if not chain:
+            self._c_status.setText("✗ " + claude_cli.describe(gcfg))
+            return
+        self._c_status.setStyleSheet(f"color:{COLORS['dim']};font-size:11px;")
+        self._c_status.setText("Test en cours (" + ", ".join(r.name for r in chain) + ")…")
+
+        def _probe() -> list[tuple[bool, str]]:
+            out = []
+            for r in chain:
+                try:
+                    _, model_id = claude_cli.run(r, "Réponds uniquement OK.", "Test", None, 120)
+                    out.append((True, f"{r.name} : {claude_cli.pretty_model(model_id, r.model)}"))
+                except claude_cli.ClaudeError as exc:
+                    out.append((False, f"{r.name} : {exc}"))
+            return out
+
+        def _done(res) -> None:
+            ok = any(good for good, _ in res)
+            colour = COLORS["green"] if ok else COLORS["rec"]
+            self._c_status.setStyleSheet(f"color:{colour};font-size:11px;")
+            self._c_status.setText(" · ".join(("✓ " if good else "✗ ") + msg for good, msg in res))
+
+        run_async(_probe, _done, lambda e: self._c_status.setText(f"✗ {e}"), self)
+
     # -- Gemini réseau ---------------------------------------------
     def _test_key(self) -> None:
         from ..config import GeminiConfig
@@ -510,6 +589,9 @@ class SettingsDialog(QDialog):
         c.gemini.index_themes = self._g_index.isChecked()
         c.gemini.thinking_budget = self._g_think.value()
         c.gemini.prompt_override = self._g_prompt.toPlainText().strip()
+        c.gemini.claude_enabled = self._c_enabled.isChecked()
+        c.gemini.claude_pro_model = self._c_pro_model.currentText().strip() or "opus"
+        c.gemini.claude_model = self._c_model.currentText().strip() or "sonnet"
         if c.gemini.api_key:
             c.gemini.acknowledged_privacy = True
 

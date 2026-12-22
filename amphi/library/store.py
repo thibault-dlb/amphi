@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS ix_recordings_created ON recordings(created_at);
 """
 
 # Ordre de service du worker : les transcriptions passent avant les résumés
-# Gemini. Un résumé ou un index (TRANSCRIBED / SUMMARIZING / INDEXING) est un appel
+# IA. Un résumé ou un index (TRANSCRIBED / SUMMARIZING / INDEXING) est un appel
 # réseau qui ne doit pas retarder la transcription suivante — il attend que la file
 # de transcription soit vide.
 _JOB_PRIORITY = {
@@ -94,6 +94,12 @@ class Recording:
     @property
     def engine(self) -> dict[str, Any]:
         return json.loads(self.engine_json or "{}")
+
+    @property
+    def ai_authors(self) -> dict[str, str]:
+        """{"resume": auteur, "index": auteur} — qui a produit le résumé et l'index."""
+        ia = self.engine.get("ia")
+        return ia if isinstance(ia, dict) else {}
 
     @property
     def status_label(self) -> str:
@@ -217,6 +223,21 @@ class Store:
             f"UPDATE recordings SET {cols} WHERE id=?", (*fields.values(), rec_id)
         )
         self._con.commit()
+
+    def set_ai_author(self, rec_id: int, kind: str, author: str) -> None:
+        """Note qui a fait le résumé (kind="resume") ou l'index ("index"). Rangé dans
+        engine_json pour ne pas changer le schéma de la base (lue par d'autres versions)."""
+        rec = self.get(rec_id)
+        if rec is None:
+            return
+        engine = rec.engine
+        ia = engine.get("ia") if isinstance(engine.get("ia"), dict) else {}
+        if author:
+            ia[kind] = author
+        else:
+            ia.pop(kind, None)
+        engine["ia"] = ia
+        self.update(rec_id, engine_json=json.dumps(engine, ensure_ascii=False))
 
     def set_status(self, rec_id: int, status: str, *, error: str = "") -> None:
         self.update(rec_id, status=status, error=error)
