@@ -18,6 +18,9 @@ Chemin d'un enregistrement :
 `<courses_root>\<niveau>\<matière>\<recordings_subdir>\<date>_<titre>\`. Un niveau ou une
 matière vide donne `Divers`.
 
+Tout sous-dossier d'un niveau est une matière (import, relais entre PC, index des thèmes),
+`Divers` compris, sauf ceux qui commencent par `.` (`.git`, `.claude`…).
+
 ## Audio
 
 | Clé | Défaut | Rôle |
