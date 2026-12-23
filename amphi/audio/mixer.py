@@ -36,7 +36,9 @@ class FrameBuffer:
         self._primed = False
 
     def push(self, block: np.ndarray) -> None:
-        block = np.asarray(block, dtype=np.int16).reshape(-1)
+        # copie obligatoire : PortAudio réécrit la même mémoire à chaque bloc ; garder une vue
+        # ferait relire au mixeur le dernier bloc reçu à la place des précédents (voix hachée)
+        block = np.array(block, dtype=np.int16).reshape(-1)
         if not block.size:
             return
         with self._lock:
