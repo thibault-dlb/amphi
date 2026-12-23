@@ -87,12 +87,17 @@ autrement. Aucun doublon.
 « Méthode des moindres carrés », « Apprentissage supervisé »). Ni le nom de la matière, ni un \
 détail d'une phrase.
 - debut et fin sont des numéros L<n> présents dans la transcription (debut ≤ fin) ; un passage \
-couvre des lignes consécutives consacrées au thème. Un même passage peut relever de plusieurs \
-thèmes. Inclus aussi les rappels et les mentions utiles.
+couvre des lignes consécutives consacrées au thème, sans déborder sur ce qui suit. Un passage ne \
+va dans plusieurs thèmes que s'il traite vraiment de chacun. Inclus aussi les rappels et les \
+mentions utiles.
 - nature : définition, explication, exemple, exercice, rappel ou mention.
-- note : 15 mots au plus, ce que contient concrètement le passage, fidèle au texte.
+- note : 15 mots au plus, ce que contient concrètement le passage, fidèle au texte. Ne corrige \
+pas la transcription par une interprétation : un terme douteux (mot déformé, sigle incertain) \
+est repris tel quel ou suivi de « (?) ».
 - Organisation du cours, évaluation, examens, projets à rendre : un seul thème « Organisation du \
-cours et évaluation ». Ignore les bavardages.
+cours et évaluation ». Ignore les bavardages, la logistique de séance (pause, appel, \
+émargement, installation du matériel) et les passages répétitifs ou sans sens (erreurs de la \
+transcription automatique, ex. la même phrase répétée pendant des minutes).
 - N'invente rien : uniquement ce qui est dans la transcription. Au plus 40 thèmes pour ce cours.
 
 Réponds uniquement en JSON, sous la forme :
@@ -281,21 +286,29 @@ def _clean_passages(raw: object, stamps: dict[int, str], lines: list[int]) -> li
 
 
 def _merge_refs(refs: list[dict]) -> list[dict]:
-    """Trie par cours puis par ligne ; fusionne les plages d'un même cours qui se chevauchent
-    (notes jointes). Deux passages simplement voisins restent distincts."""
+    """Trie par cours puis par ligne ; fusionne les plages d'un même cours qui se chevauchent.
+    Deux passages simplement voisins restent distincts.
+
+    La plage fusionnée garde la nature ET la note d'un seul des passages (pas de notes mises
+    bout à bout, qui dépassaient la limite de 15 mots) : celui de la nature la plus forte
+    (ordre de NATURES), à égalité le plus long, à égalité encore le premier."""
     rank = {nature: i for i, nature in enumerate(NATURES)}
+
+    def strength(r: dict) -> tuple[int, int]:
+        return (-rank.get(r["nature"], len(rank)), r["fin"] - r["debut"])
+
     out: list[dict] = []
+    best: list[dict] = []  # passage d'origine qui donne nature et note à out[i]
     for ref in sorted(refs, key=lambda r: (r["cours"], r["debut"], r["fin"])):
         prev = out[-1] if out else None
         if prev and prev["cours"] == ref["cours"] and ref["debut"] <= prev["fin"]:
             prev["fin"] = max(prev["fin"], ref["fin"])
-            if rank.get(ref["nature"], len(rank)) < rank.get(prev["nature"], len(rank)):
-                prev["nature"] = ref["nature"]
-            if ref["note"] and ref["note"] not in prev["note"]:
-                joined = prev["note"].rstrip(". ")
-                prev["note"] = f"{joined} ; {ref['note']}" if joined else ref["note"]
+            if strength(ref) > strength(best[-1]) or not best[-1]["note"]:
+                best[-1] = ref
+                prev["nature"], prev["note"] = ref["nature"], ref["note"] or prev["note"]
         else:
             out.append(dict(ref))
+            best.append(ref)
     return out
 
 

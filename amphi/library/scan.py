@@ -37,10 +37,18 @@ def discover_levels(courses_root: Path) -> list[str]:
 
 
 def discover_subjects(courses_root: Path, niveau: str) -> list[str]:
-    """Matières sous <courses_root>/<niveau>."""
+    """Matières sous <courses_root>/<niveau> : TOUS les sous-dossiers, sauf ceux qui commencent
+    par « . » (.git, .claude…). « Divers » en est une (repli quand la matière manque) : sans
+    ça, ses cours n'étaient ni importés, ni relayés à l'autre PC, ni indexés."""
     if not niveau:
         return []
-    return _visible_dirs(courses_root / niveau)
+    folder = courses_root / niveau
+    if not folder.is_dir():
+        return []
+    return sorted(
+        (c.name for c in folder.iterdir() if c.is_dir() and not c.name.startswith(".")),
+        key=str.casefold,
+    )
 
 
 def merge_subjects(existing: list[str], discovered: list[str]) -> list[str]:

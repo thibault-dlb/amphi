@@ -38,8 +38,15 @@ Consignes :
 - « Synthèse » : prose dense, section par section, qui explique les idées et leur enchaînement.
   Vise l'essentiel utile en révision, pas un résumé télégraphique.
 - « Définitions, théorèmes et formules clés » : liste à puces. Formules en LaTeX ($...$ inline,
-  $$...$$ en bloc). Une puce par notion.
-- N'invente rien. Ne comble aucun trou. Si un passage est manifestement mal transcrit ou
+  $$...$$ en bloc). Une puce par notion. Seulement ce qui est à retenir tel quel (définitions,
+  formules, chiffres, règles) : ne reformule pas la synthèse. Si le cours n'en contient pas,
+  écris « Aucune définition ni formule dans ce cours. »
+- Longueur proportionnée au contenu réel : un cours court ou pauvre donne une fiche courte. Ne
+  délaye pas, ne répète pas une idée d'une section à l'autre.
+- Pas de titre de niveau 1 : commence directement par « ## Plan du cours ».
+- N'invente rien. Ne comble aucun trou : aucun chiffre, date, nom, justification ou exemple qui
+  ne soit pas dans la transcription. Ce qui est incertain dans le cours reste présenté comme
+  incertain, dans toutes les sections. Si un passage est manifestement mal transcrit ou
   incompréhensible, signale-le : [passage incertain : "..."].
 - Si le prof insiste sur un point (« retenez », « ça tombe à l'exam », « important »), marque-le
   d'un 🔑 en début de puce ou de phrase.
