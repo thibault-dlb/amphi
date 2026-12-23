@@ -89,7 +89,7 @@ Une table, `recordings`, en mode WAL (UI et worker y accèdent en même temps,
 | `titre`, `matiere`, `niveau`, `date`, `langue`, `duree_s`, `sample_rate`, `markers_json` | métadonnées saisies et mesurées |
 | `staging_dir`, `target_dir`, `audio_path`, `transcript_path`, `resume_path` | chemins de travail et livrables |
 | `progress`, `stage`, `checkpoint_s`, `error` | avancement affiché, point de reprise, dernière erreur |
-| `engine_json` | réglages du moteur au moment de la validation |
+| `engine_json` | réglages du moteur au moment de la validation, source de la capture (`capture`), auteurs du résumé et de l'index (`ia`) |
 
 Ordre de service du worker : transcription entamée → en pause batterie → nouvelle
 transcription → résumé ou index entamé → résumé à faire ; à égalité, le plus ancien d'abord.

@@ -334,6 +334,8 @@ def stamp_finished(payload: dict, previous: dict) -> dict:
     for key in ("deposited_by", "deposited_at", "audio", "audio_bytes"):
         if key in previous and key not in payload:
             payload[key] = previous[key]
+    if not payload.get("capture") and previous.get("capture"):  # source de la capture
+        payload["capture"] = previous["capture"]
     payload["etat"] = ETAT_TRANSCRIT
     payload["finished_by"] = pc_name()
     payload["finished_at"] = time.time()

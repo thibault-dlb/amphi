@@ -116,6 +116,7 @@ class Recording:
             sample_rate=self.sample_rate,
             markers=self.markers,
             created_at=self.created_at,
+            capture=dict(self.engine.get("capture") or {}),
         )
 
 
@@ -148,6 +149,8 @@ class Store:
         status: str = Status.QUEUED,
     ) -> int:
         now = time.time()
+        if meta.capture:  # source de la capture : gardée pour meta.json (dépôt, transcript)
+            engine = {**engine, "capture": meta.capture}
         markers = json.dumps(
             [{"offset_s": m.offset_s, "label": m.label, "note": m.note} for m in meta.markers],
             ensure_ascii=False,

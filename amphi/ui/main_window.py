@@ -5,6 +5,7 @@ une poignée déplaçable. La transcription tourne dans un worker séparé.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -665,6 +666,12 @@ class MainWindow(QMainWindow):
             meta.matiere, meta.date, meta.titre, niveau=meta.niveau
         )
         target = unique_dir(target.parent, target.name)
+        if not meta.capture:  # source(s) enregistrées : notées par l'enregistreur dans le sidecar
+            try:
+                side = json.loads((staging_dir / SIDECAR).read_text(encoding="utf-8"))
+                meta.capture = dict(side.get("capture") or {})
+            except (OSError, ValueError, TypeError):
+                pass
         engine = {
             "model": self.cfg.engine.model,
             "compute_type": self.cfg.engine.compute_type,
@@ -944,8 +951,6 @@ class MainWindow(QMainWindow):
 
     def _offer_recovery(self, d: Path) -> bool:
         """Renvoie True si l'utilisateur a repris cet enregistrement (capture active)."""
-        import json
-
         meta_side = {}
         if (d / SIDECAR).exists():
             try:
