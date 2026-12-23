@@ -116,8 +116,9 @@ Actions disponibles selon l'état :
 <Matière>\Enregistrements\<date>_<titre>\
   audio.flac       audio recompressé sans perte (ou .wav / .opus / rien, selon le réglage)
   transcript.md    transcription horodatée par paragraphes + marqueurs
-  resume.md        plan + synthèse + définitions/formules (si Gemini est configuré)
-  meta.json        titre, matière, date, durée, marqueurs, réglages du moteur
+  resume.md        plan + synthèse + définitions/formules (Claude, ou Gemini en repli)
+  meta.json        titre, matière, date, durée, marqueurs, réglages du moteur,
+                   source de la capture (capture : micro et son nom, son de l'ordi)
 <Matière>\INDEX.md                          index des thèmes de la matière
 <Matière>\Enregistrements\index_themes.json données de l'index (ne pas éditer)
 <Matière>\Enregistrements\vocabulaire.txt   vocabulaire technique (facultatif, voir transcription.md)

@@ -69,6 +69,9 @@ class RecordingMeta:
     markers: list[Marker] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
     app_version: str = ""
+    # source de la capture : {"mic": bool, "mic_name": str, "system": "off|all|apps",
+    # "apps": [exe…]} — vide pour un cours importé ou enregistré avant cette information
+    capture: dict = field(default_factory=dict)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, indent=2)

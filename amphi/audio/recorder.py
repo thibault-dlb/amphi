@@ -70,6 +70,29 @@ class CaptureSpec:
         }
 
 
+def capture_summary(spec: CaptureSpec, previous: dict | None = None) -> dict:
+    """Source(s) réellement enregistrées, pour le sidecar puis meta.json : micro (et son nom),
+    son de l'ordi (tout / certaines applis). Après une reprise avec d'autres sources, on cumule :
+    le fichier contient alors les deux."""
+    cur = spec.to_json()
+    if spec.has_mic:
+        try:
+            cur["mic_name"] = str(sd.query_devices(spec.mic_index)["name"])
+        except Exception:  # noqa: BLE001
+            cur["mic_name"] = ""
+    prev = previous or {}
+    if not prev:
+        return cur
+    order = {"off": 0, "apps": 1, "all": 2}
+    system = max(prev.get("system", "off"), cur["system"], key=lambda v: order.get(v, 0))
+    apps = list(dict.fromkeys([*prev.get("apps", []), *cur["apps"]])) if system == "apps" else []
+    out = {"mic": bool(prev.get("mic")) or cur["mic"], "system": system, "apps": apps}
+    names = [n for n in (prev.get("mic_name"), cur.get("mic_name")) if n]
+    if names:
+        out["mic_name"] = " + ".join(dict.fromkeys(names))
+    return out
+
+
 @dataclass
 class RecordingResult:
     staging_dir: Path
@@ -125,6 +148,7 @@ class Recorder(QObject):
         self._glitches = 0
         self._glitches_reported = 0
         self._spec = CaptureSpec()
+        self._capture: dict = {}
         self._sources: list[ProcessLoopbackSource] = []
         self._mic_buffer: FrameBuffer | None = None
         self._mixer: Mixer | None = None
@@ -265,6 +289,7 @@ class Recorder(QObject):
         self._written_frames = 0
         self._markers = []
         self._info = {}
+        self._capture = capture_summary(spec)
         self._begin_capture(spec)
 
         self._write_sidecar()
@@ -309,6 +334,8 @@ class Recorder(QObject):
         self._written_frames = self._captured_frames
         self._markers = [Marker(**m) for m in side.get("markers", [])]
         self._info = dict(side.get("info") or {})
+        # schema 1 (sans « capture ») : micro seul
+        self._capture = capture_summary(spec, side.get("capture") or {"mic": True, "system": "off"})
         self._paused = True  # on reprend là où l'utilisateur avait mis en pause
 
         self._begin_capture(spec)
@@ -571,7 +598,7 @@ class Recorder(QObject):
             "suspended": suspended,
             "status_flags": self._status_flags,
             "wav": CAPTURE_WAV,
-            "capture": self._spec.to_json(),
+            "capture": self._capture or self._spec.to_json(),
             "info": dict(self._info),
             "markers": [
                 {"offset_s": m.offset_s, "label": m.label, "note": m.note} for m in self._markers
